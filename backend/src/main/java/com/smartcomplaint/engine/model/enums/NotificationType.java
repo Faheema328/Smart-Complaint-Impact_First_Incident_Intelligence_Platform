@@ -1,0 +1,12 @@
+package com.smartcomplaint.engine.model.enums;
+
+public enum NotificationType {
+    REPORT_SUBMITTED,
+    INCIDENT_ACKNOWLEDGED,
+    INCIDENT_ASSIGNED,
+    WORK_STARTED,
+    CLARIFICATION_REQUESTED,
+    CLARIFICATION_RESPONDED,
+    INCIDENT_RESOLVED,
+    INCIDENT_CLOSED
+}

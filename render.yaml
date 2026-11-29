@@ -1,0 +1,45 @@
+# =============================================================================
+# SMART COMPLAINT PLATFORM - RENDER BLUEPRINT SPECIFICATION (render.yaml)
+# Managed PostgreSQL + Dockerized Spring Boot Web Service
+# =============================================================================
+
+databases:
+  - name: smart-complaint-db
+    databaseName: smartcomplaintdb
+    user: smart_complaint_app
+    plan: free
+    region: oregon
+
+services:
+  - type: web
+    name: smart-complaint-backend
+    runtime: docker
+    dockerContext: backend
+    dockerfilePath: backend/Dockerfile
+    plan: free
+    region: oregon
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+      - key: PORT
+        value: 8081
+      - key: SPRING_DATASOURCE_URL
+        fromDatabase:
+          name: smart-complaint-db
+          property: connectionString
+      - key: SPRING_DATASOURCE_USERNAME
+        fromDatabase:
+          name: smart-complaint-db
+          property: user
+      - key: SPRING_DATASOURCE_PASSWORD
+        fromDatabase:
+          name: smart-complaint-db
+          property: password
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: INITIAL_ADMIN_EMAIL
+        sync: false
+      - key: INITIAL_ADMIN_PASSWORD
+        sync: false

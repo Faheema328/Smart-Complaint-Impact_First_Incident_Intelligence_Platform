@@ -1,0 +1,91 @@
+# =============================================================================
+# SMART COMPLAINT & INCIDENT INTELLIGENCE PLATFORM
+# ROOT .GITIGNORE
+# =============================================================================
+
+# 1. Dependency & Package Directories
+node_modules/
+**/node_modules/
+.pnp
+.pnp.js
+
+# 2. Build & Compilation Outputs
+backend/target/
+**/target/
+frontend/dist/
+**/dist/
+.vite/
+**/.vite/
+build/
+*.jar
+*.war
+*.ear
+*.class
+
+# 3. Environment & Secret Configuration Files
+.env
+.env.*
+*.env
+!.env.example
+!**/.env.example
+*pgpass*
+*.conf
+application-local.yml
+application-local.properties
+application-secret*.yml
+application-secret*.properties
+
+# 4. Local Database & Persistent Files
+*.mv.db
+*.trace.db
+*.h2.db
+*.db
+*.sqlite
+*.sqlite3
+smartcomplaintdb*
+
+# 5. Logs & Temporary Files
+logs/
+**/logs/
+uploads/
+**/uploads/
+*.log
+*.log.*
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.tmp
+*.bak
+*.swp
+*~
+
+# 6. IDE & Editor Metadata
+.idea/
+*.iml
+*.iws
+*.ipr
+out/
+.vscode/
+*.code-workspace
+.settings/
+.project
+.classpath
+.metadata/
+bin/
+
+# 7. OS Metadata & Cache
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+[Dd]esktop.ini
+
+# 8. Scratch Scripts & Local Investigation Artifacts
+scratch/
+**/scratch/
+.tempmediaStorage/
+.agents/

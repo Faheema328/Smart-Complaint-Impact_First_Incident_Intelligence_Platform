@@ -1,0 +1,367 @@
+import React, { useState } from 'react';
+import { authApi, parseApiError } from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import { X, Lock, LogIn, UserPlus, RefreshCw, ShieldAlert, AlertTriangle } from 'lucide-react';
+
+interface AuthModalProps {
+  initialMode?: 'login' | 'register' | 'admin';
+  onClose: () => void;
+}
+
+export const AuthModal: React.FC<AuthModalProps> = ({ initialMode = 'login', onClose }) => {
+  const { login } = useAuth();
+
+  const isOperationsIngress = initialMode === 'admin';
+  const [activeTab, setActiveTab] = useState<'login' | 'register'>(
+    isOperationsIngress ? 'login' : (initialMode === 'register' ? 'register' : 'login')
+  );
+
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
+  
+  // Registration Fields
+  const [name, setName] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setError(null);
+
+    try {
+      if (activeTab === 'login') {
+        const loginInput = identifier.trim();
+        if (!loginInput || !password) {
+          setError('Please enter both your username/email and password.');
+          setIsLoading(false);
+          return;
+        }
+
+        let formattedEmail = loginInput.toLowerCase();
+        if (!formattedEmail.includes('@')) {
+          if (isOperationsIngress || formattedEmail === 'admin' || formattedEmail.startsWith('operator')) {
+            formattedEmail = formattedEmail + '@smartcomplaint.com';
+          } else {
+            formattedEmail = formattedEmail.replace(/[^a-z0-9]/g, '') + '@campus.edu';
+          }
+        }
+
+        const res = await authApi.login({ username: formattedEmail, password });
+        const tokenVal = res?.token || res?.accessToken;
+        if (!res || !tokenVal) {
+          throw new Error('Invalid username or password. Please try again.');
+        }
+
+        login(tokenVal, res.user);
+        onClose();
+      } else {
+        // Citizen Registration Flow
+        if (password !== confirmPassword) {
+          setError('Passwords do not match. Please re-enter your password.');
+          setIsLoading(false);
+          return;
+        }
+
+        const cleanName = name.trim();
+        if (!cleanName) {
+          setError('Please enter your name.');
+          setIsLoading(false);
+          return;
+        }
+
+        const derivedEmail = cleanName.toLowerCase().replace(/[^a-z0-9]/g, '') + '@campus.edu';
+
+        const res = await authApi.register({
+          fullName: cleanName,
+          email: derivedEmail,
+          username: derivedEmail,
+          password: password
+        });
+
+        const tokenVal = res?.token || res?.accessToken;
+        if (!res || !tokenVal) {
+          throw new Error('Unable to complete registration. Please try again.');
+        }
+
+        login(tokenVal, res.user);
+        onClose();
+      }
+    } catch (err: any) {
+      console.error('Authentication attempt failed:', err);
+      setError(parseApiError(err));
+      // Do NOT close modal or clear application state on authentication failure!
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <div style={{
+      position: 'fixed',
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      backgroundColor: 'rgba(0, 0, 0, 0.75)',
+      backdropFilter: 'blur(4px)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      zIndex: 1000,
+      padding: '1rem'
+    }}>
+      <div className="card modal-content" style={{
+        width: '100%',
+        maxWidth: '440px',
+        maxHeight: 'min(90vh, calc(100vh - 2rem))',
+        overflowY: 'auto',
+        padding: '1.75rem',
+        position: 'relative',
+        backgroundColor: 'var(--bg-surface)',
+        border: '1px solid var(--border-color)'
+      }}>
+        <button
+          onClick={onClose}
+          type="button"
+          style={{
+            position: 'absolute',
+            top: '1.25rem',
+            right: '1.25rem',
+            background: 'none',
+            border: 'none',
+            color: 'var(--text-muted)',
+            cursor: 'pointer',
+            padding: '0.25rem',
+            borderRadius: '0.375rem'
+          }}
+        >
+          <X size={20} />
+        </button>
+
+        <div style={{ textAlign: 'center', marginBottom: '1.25rem' }}>
+          <div style={{
+            width: '42px',
+            height: '42px',
+            borderRadius: '50%',
+            backgroundColor: isOperationsIngress ? 'var(--accent-violet-bg)' : 'var(--accent-cyan-bg)',
+            color: isOperationsIngress ? 'var(--accent-violet)' : 'var(--accent-cyan)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            marginBottom: '0.5rem'
+          }}>
+            {isOperationsIngress ? <Lock size={20} /> : <ShieldAlert size={20} />}
+          </div>
+          <h2 style={{ fontSize: '1.25rem', fontWeight: 700, margin: 0, color: 'var(--text-main)' }}>
+            {isOperationsIngress ? 'Operations & Admin Access' : 'Smart Complaint Access'}
+          </h2>
+        </div>
+
+        {!isOperationsIngress ? (
+          <div style={{
+            display: 'flex',
+            backgroundColor: 'var(--bg-secondary)',
+            borderRadius: '0.5rem',
+            padding: '0.25rem',
+            marginBottom: '1.25rem',
+            border: '1px solid var(--border-color)'
+          }}>
+            <button
+              type="button"
+              onClick={() => { setActiveTab('login'); setError(null); }}
+              style={{
+                flex: 1,
+                padding: '0.5rem',
+                border: 'none',
+                borderRadius: '0.375rem',
+                backgroundColor: activeTab === 'login' ? 'var(--bg-surface)' : 'transparent',
+                color: activeTab === 'login' ? 'var(--text-main)' : 'var(--text-muted)',
+                fontWeight: 600,
+                fontSize: '0.875rem',
+                cursor: 'pointer'
+              }}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => { setActiveTab('register'); setError(null); }}
+              style={{
+                flex: 1,
+                padding: '0.5rem',
+                border: 'none',
+                borderRadius: '0.375rem',
+                backgroundColor: activeTab === 'register' ? 'var(--bg-surface)' : 'transparent',
+                color: activeTab === 'register' ? 'var(--text-main)' : 'var(--text-muted)',
+                fontWeight: 600,
+                fontSize: '0.875rem',
+                cursor: 'pointer'
+              }}
+            >
+              Create Account
+            </button>
+          </div>
+        ) : (
+          <div style={{
+            backgroundColor: 'var(--accent-violet-bg)',
+            border: '1px solid var(--accent-violet-border)',
+            borderRadius: '0.5rem',
+            padding: '0.75rem 1rem',
+            marginBottom: '1.25rem',
+            fontSize: '0.8125rem',
+            color: 'var(--text-secondary)',
+            lineHeight: 1.4
+          }}>
+            <div style={{ marginBottom: '0.4rem' }}>
+              Notice: Admin &amp; Operator access is restricted. Default password is <strong>password123</strong>.
+            </div>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.5rem' }}>
+              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Quick Fill:</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setIdentifier('admin@smartcomplaint.com');
+                  setPassword('password123');
+                  setError(null);
+                }}
+                className="btn btn-secondary btn-sm"
+                style={{ fontSize: '0.72rem', padding: '0.2rem 0.55rem' }}
+              >
+                Admin
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIdentifier('operator1@smartcomplaint.com');
+                  setPassword('password123');
+                  setError(null);
+                }}
+                className="btn btn-secondary btn-sm"
+                style={{ fontSize: '0.72rem', padding: '0.2rem 0.55rem' }}
+              >
+                Operator
+              </button>
+            </div>
+          </div>
+        )}
+
+        {error && (
+          <div style={{
+            backgroundColor: 'var(--accent-red-bg)',
+            border: '1px solid var(--accent-red-border)',
+            borderRadius: '0.375rem',
+            padding: '0.75rem 1rem',
+            marginBottom: '1rem',
+            color: 'var(--accent-red)',
+            fontSize: '0.875rem',
+            fontWeight: 500,
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.625rem'
+          }}>
+            <AlertTriangle size={18} style={{ color: 'var(--accent-red)', flexShrink: 0 }} />
+            <span>{typeof error === 'string' ? error : (error as any)?.message || String(error)}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          {activeTab === 'login' ? (
+            <>
+              <div>
+                <label className="form-label" style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.375rem' }}>
+                  Name or Email
+                </label>
+                <input
+                  type="text"
+                  placeholder="Enter your name or email"
+                  value={identifier}
+                  onChange={(e) => { setIdentifier(e.target.value); if (error) setError(null); }}
+                  className="form-control"
+                  style={{ width: '100%', padding: '0.625rem 0.875rem', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', borderRadius: '0.375rem', color: 'var(--text-main)', fontSize: '0.875rem', outline: 'none' }}
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="form-label" style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.375rem' }}>
+                  Password
+                </label>
+                <input
+                  type="password"
+                  placeholder="Enter your password"
+                  value={password}
+                  onChange={(e) => { setPassword(e.target.value); if (error) setError(null); }}
+                  className="form-control"
+                  style={{ width: '100%', padding: '0.625rem 0.875rem', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', borderRadius: '0.375rem', color: 'var(--text-main)', fontSize: '0.875rem', outline: 'none' }}
+                  required
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <label className="form-label" style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.375rem' }}>
+                  Name
+                </label>
+                <input
+                  type="text"
+                  placeholder="Enter your name"
+                  value={name}
+                  onChange={(e) => { setName(e.target.value); if (error) setError(null); }}
+                  className="form-control"
+                  style={{ width: '100%', padding: '0.625rem 0.875rem', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', borderRadius: '0.375rem', color: 'var(--text-main)', fontSize: '0.875rem', outline: 'none' }}
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="form-label" style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.375rem' }}>
+                  Password
+                </label>
+                <input
+                  type="password"
+                  placeholder="Create a password"
+                  value={password}
+                  onChange={(e) => { setPassword(e.target.value); if (error) setError(null); }}
+                  className="form-control"
+                  style={{ width: '100%', padding: '0.625rem 0.875rem', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', borderRadius: '0.375rem', color: 'var(--text-main)', fontSize: '0.875rem', outline: 'none' }}
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="form-label" style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.375rem' }}>
+                  Confirm Password
+                </label>
+                <input
+                  type="password"
+                  placeholder="Confirm your password"
+                  value={confirmPassword}
+                  onChange={(e) => { setConfirmPassword(e.target.value); if (error) setError(null); }}
+                  className="form-control"
+                  style={{ width: '100%', padding: '0.625rem 0.875rem', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', borderRadius: '0.375rem', color: 'var(--text-main)', fontSize: '0.875rem', outline: 'none' }}
+                  required
+                />
+              </div>
+            </>
+          )}
+
+          <button
+            type="submit"
+            disabled={isLoading}
+            className="btn btn-primary auth-submit-btn"
+            style={{ width: '100%', marginTop: '0.5rem', padding: '0.75rem', borderRadius: '0.375rem', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}
+          >
+            {isLoading ? <RefreshCw size={16} className="animate-spin" /> : (activeTab === 'login' ? <LogIn size={16} /> : <UserPlus size={16} />)}
+            {isLoading ? (activeTab === 'login' ? 'Signing In...' : 'Creating Account...') : (activeTab === 'login' ? 'Sign In' : 'Create Account')}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+};
+
+export default AuthModal;

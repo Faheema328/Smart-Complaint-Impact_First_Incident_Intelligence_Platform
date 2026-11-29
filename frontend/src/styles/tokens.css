@@ -1,0 +1,194 @@
+:root {
+  /* ==========================================================================
+     Aqua-Sentinel Aligned Command Center Core Palette
+     Deep oceanic navy canvas, layered dark navy panels, luminous cyan accents
+     ========================================================================== */
+
+  /* Main background layers - Deep navy & near-black */
+  --bg-base: #030712;          /* Canvas background: near-black oceanic midnight */
+  --bg-primary: #050B17;       /* Main canvas dark navy */
+  --bg-surface: #081224;       /* Layered dark navy panels & primary cards */
+  --bg-surface-hover: #0D1C36; /* Interactive surface hover */
+  --bg-surface-glass: rgba(8, 18, 36, 0.88); /* Frosted elevated panel */
+  --bg-secondary: #0A162B;     /* Secondary surfaces, toolbars & drawers */
+  --bg-tertiary: #0D1B34;      /* Input fields, select dropdowns & recessed controls */
+  --bg-subtle: #050E1D;        /* Subdued recessed container */
+
+  /* Primary Brand Accent - Luminous Electric Cyan (#00D2F0) */
+  --accent-cyan: #00D2F0;      /* Vibrant Electric Cyan (Aqua-Sentinel primary) */
+  --accent-cyan-hover: #33E9FF;
+  --accent-cyan-glow: rgba(0, 210, 240, 0.28);
+  --accent-cyan-border: rgba(0, 210, 240, 0.42);
+  --accent-cyan-bg: rgba(0, 210, 240, 0.12);
+  --primary-color: #00D2F0;
+  --accent-brand: #00D2F0;
+  --accent-brand-hover: #33E9FF;
+
+  /* Secondary Accent - Violet (#8B7CFF) */
+  --accent-violet: #8B7CFF;    /* Secondary Violet */
+  --accent-violet-hover: #A599FF;
+  --accent-violet-glow: rgba(139, 124, 255, 0.25);
+  --accent-violet-border: rgba(139, 124, 255, 0.4);
+  --accent-violet-bg: rgba(139, 124, 255, 0.12);
+
+  /* Success / Operational / Verified State - Teal/Emerald (#10B981) */
+  --accent-emerald: #10B981;   /* Operational Emerald / Verified Teal */
+  --accent-emerald-hover: #34D399;
+  --accent-emerald-glow: rgba(16, 185, 129, 0.25);
+  --accent-emerald-border: rgba(16, 185, 129, 0.42);
+  --accent-emerald-bg: rgba(16, 185, 129, 0.12);
+  --accent-success-accent: #10B981;
+  --accent-success-text: #6EE7B7;
+  --accent-success-border: rgba(16, 185, 129, 0.42);
+  --accent-success-bg: rgba(16, 185, 129, 0.12);
+
+  /* Semantic Priority: Critical (#FB7185 / Rose Crimson) */
+  --accent-red: #FB7185;       /* Critical Alert Rose */
+  --accent-red-hover: #FDA4AF;
+  --accent-red-glow: rgba(251, 113, 133, 0.25);
+  --accent-red-border: rgba(251, 113, 133, 0.45);
+  --accent-red-bg: rgba(251, 113, 133, 0.14);
+  --priority-critical-accent: #FB7185;
+  --priority-critical-text: #FECDD3;
+  --priority-critical-border: rgba(251, 113, 133, 0.45);
+  --priority-critical-bg: rgba(251, 113, 133, 0.16);
+  --priority-critical-glow: rgba(251, 113, 133, 0.25);
+
+  /* Semantic Priority: High (#FB923C / Amber Orange) */
+  --accent-amber: #FB923C;     /* High Priority Orange */
+  --accent-amber-hover: #FDBA74;
+  --accent-amber-glow: rgba(251, 146, 60, 0.22);
+  --accent-amber-border: rgba(251, 146, 60, 0.45);
+  --accent-amber-bg: rgba(251, 146, 60, 0.14);
+  --priority-high-accent: #FB923C;
+  --priority-high-text: #FED7AA;
+  --priority-high-border: rgba(251, 146, 60, 0.45);
+  --priority-high-bg: rgba(251, 146, 60, 0.16);
+  --priority-high-glow: rgba(251, 146, 60, 0.22);
+
+  /* Semantic Priority: Medium (#FBBF24 / Gold) */
+  --accent-yellow: #FBBF24;    /* Medium Priority Amber/Gold */
+  --priority-medium-accent: #FBBF24;
+  --priority-medium-text: #FDE68A;
+  --priority-medium-border: rgba(251, 191, 36, 0.42);
+  --priority-medium-bg: rgba(251, 191, 36, 0.14);
+  --priority-medium-glow: rgba(251, 191, 36, 0.2);
+
+  /* Semantic Priority: Low (#38BDF8 / Sky Blue) */
+  --accent-blue: #38BDF8;      /* Low Priority Cyan-Blue */
+  --accent-blue-hover: #7DD3FC;
+  --accent-blue-glow: rgba(56, 189, 248, 0.22);
+  --accent-blue-border: rgba(56, 189, 248, 0.42);
+  --accent-blue-bg: rgba(56, 189, 248, 0.14);
+  --priority-low-accent: #38BDF8;
+  --priority-low-text: #BAE6FD;
+  --priority-low-border: rgba(56, 189, 248, 0.42);
+  --priority-low-bg: rgba(56, 189, 248, 0.14);
+  --priority-low-glow: rgba(56, 189, 248, 0.22);
+
+  /* Primary & Secondary Typography (#F8FAFC, #94A3B8, #64748B) */
+  --text-main: #F8FAFC;        /* Primary crisp high-contrast white */
+  --text-muted: #94A3B8;       /* Restrained blue-gray secondary text */
+  --text-subtle: #64748B;      /* Cool slate metadata & captions */
+
+  /* Restrained Blue-Gray & Dark Navy Borders */
+  --border-color: #15243E;     /* Crisp restrained navy border */
+  --border-light: rgba(56, 189, 248, 0.08);
+  --border-dark: #1E3458;
+  --border-accent: rgba(0, 210, 240, 0.35);
+
+  /* Fonts */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', 'Courier New', monospace;
+
+  /* Elevation & Glow Shadows */
+  --shadow-xs: 0 1px 2px 0 rgba(0, 0, 0, 0.5);
+  --shadow-sm: 0 2px 8px 0 rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(248, 250, 252, 0.04);
+  --shadow-md: 0 4px 18px 0 rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(248, 250, 252, 0.06);
+  --shadow-lg: 0 12px 32px 0 rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(248, 250, 252, 0.08);
+  --shadow-modal: 0 16px 40px rgba(0, 0, 0, 0.88), 0 0 1px rgba(0, 210, 240, 0.15);
+
+  --shadow-glow-cyan: 0 0 24px rgba(0, 210, 240, 0.28);
+  --shadow-glow-violet: 0 0 24px rgba(139, 124, 255, 0.25);
+  --shadow-glow-critical: 0 0 24px rgba(251, 113, 133, 0.25);
+  --shadow-glow-emerald: 0 0 24px rgba(16, 185, 129, 0.25);
+  --shadow-glow-amber: 0 0 24px rgba(251, 146, 60, 0.22);
+
+  /* Preserved Header Height */
+  --header-h: 68px;
+}
+
+/* ==========================================================================
+   Home / Landing Page Protection (EXPLICIT PRESERVATION)
+   The Landing page retains its exact original color tokens, gradients,
+   button styles, card styles, and visual atmosphere completely untouched.
+   ========================================================================== */
+.landing-atmosphere-wrapper {
+  --bg-base: #070B16;
+  --bg-primary: #0A1020;
+  --bg-surface: #111D32;
+  --bg-surface-hover: #172642;
+  --bg-surface-glass: rgba(17, 29, 50, 0.85);
+  --bg-secondary: #162238;
+  --bg-tertiary: #1B2B48;
+  --bg-subtle: #0B1324;
+
+  --accent-cyan: #35C8F4;
+  --accent-cyan-hover: #5BD5F7;
+  --accent-cyan-glow: rgba(53, 200, 244, 0.2);
+  --accent-cyan-border: rgba(53, 200, 244, 0.38);
+  --accent-cyan-bg: rgba(53, 200, 244, 0.1);
+  --primary-color: #35C8F4;
+  --accent-brand: #35C8F4;
+  --accent-brand-hover: #5BD5F7;
+
+  --accent-violet: #8B7CFF;
+  --accent-violet-hover: #A599FF;
+  --accent-violet-glow: rgba(139, 124, 255, 0.2);
+  --accent-violet-border: rgba(139, 124, 255, 0.38);
+  --accent-violet-bg: rgba(139, 124, 255, 0.1);
+
+  --accent-emerald: #34D399;
+  --accent-emerald-hover: #5EEAD4;
+  --accent-emerald-glow: rgba(52, 211, 153, 0.2);
+  --accent-emerald-border: rgba(52, 211, 153, 0.38);
+  --accent-emerald-bg: rgba(52, 211, 153, 0.1);
+
+  --accent-red: #FB7185;
+  --accent-amber: #FB923C;
+  --accent-yellow: #FBBF24;
+  --accent-blue: #60A5FA;
+
+  --text-main: #F5F7FF;
+  --text-muted: #A7B3CC;
+  --text-subtle: #68799A;
+
+  --border-color: #1E2D4A;
+  --border-light: rgba(245, 247, 255, 0.07);
+  --border-dark: #26385C;
+  --border-accent: rgba(53, 200, 244, 0.35);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* scroll-padding-top ensures anchor navigation and focus scroll offset */
+html,
+:root {
+  scroll-padding-top: var(--header-h);
+  overflow-x: hidden;
+}
+
+body {
+  background-color: var(--bg-base);
+  color: var(--text-main);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  line-height: 1.5;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
