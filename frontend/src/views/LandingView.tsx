@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { ArrowRight, Lock, Users, Activity, Sparkles } from 'lucide-react';
+import { healthApi } from '../api/client';
 
 interface LandingViewProps {
   onOpenAuthModal?: (mode?: 'login' | 'register' | 'admin') => void;
@@ -9,6 +10,11 @@ interface LandingViewProps {
 export const LandingView: React.FC<LandingViewProps> = ({
   onOpenAuthModal
 }) => {
+  // Silently pre-warm backend on landing so cold-started free instances wake before user submits login
+  useEffect(() => {
+    healthApi.getHealth().catch(() => {});
+  }, []);
+
   return (
     <div className="landing-atmosphere-wrapper" style={{ display: 'flex', flexDirection: 'column', gap: '2.5rem', width: '100%', paddingBottom: '3rem' }}>
       {/* Hero Section */}
