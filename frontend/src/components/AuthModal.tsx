@@ -215,36 +215,42 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode = 'login', onC
             color: 'var(--text-secondary)',
             lineHeight: 1.4
           }}>
-            <div style={{ marginBottom: '0.4rem' }}>
-              Notice: Admin &amp; Operator access is restricted. Default password is <strong>password123</strong>.
+            <div style={{ marginBottom: import.meta.env.DEV ? '0.4rem' : 0 }}>
+              {import.meta.env.DEV ? (
+                <>Notice: Admin &amp; Operator access is restricted. Default password is <strong>password123</strong>.</>
+              ) : (
+                <>Notice: Authorized Operations &amp; Administrator access only.</>
+              )}
             </div>
-            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.5rem' }}>
-              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Quick Fill:</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setIdentifier('admin@smartcomplaint.com');
-                  setPassword('password123');
-                  setError(null);
-                }}
-                className="btn btn-secondary btn-sm"
-                style={{ fontSize: '0.72rem', padding: '0.2rem 0.55rem' }}
-              >
-                Admin
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIdentifier('operator1@smartcomplaint.com');
-                  setPassword('password123');
-                  setError(null);
-                }}
-                className="btn btn-secondary btn-sm"
-                style={{ fontSize: '0.72rem', padding: '0.2rem 0.55rem' }}
-              >
-                Operator
-              </button>
-            </div>
+            {import.meta.env.DEV && (
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.5rem' }}>
+                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Quick Fill:</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIdentifier('admin@smartcomplaint.com');
+                    setPassword('password123');
+                    setError(null);
+                  }}
+                  className="btn btn-secondary btn-sm"
+                  style={{ fontSize: '0.72rem', padding: '0.2rem 0.55rem' }}
+                >
+                  Admin
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIdentifier('operator1@smartcomplaint.com');
+                    setPassword('password123');
+                    setError(null);
+                  }}
+                  className="btn btn-secondary btn-sm"
+                  style={{ fontSize: '0.72rem', padding: '0.2rem 0.55rem' }}
+                >
+                  Operator
+                </button>
+              </div>
+            )}
           </div>
         )}
 
