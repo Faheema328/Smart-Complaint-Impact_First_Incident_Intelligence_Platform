@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -37,6 +38,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class SecurityAuthorizationTests {
 
     @Autowired private MockMvc mockMvc;
+    @Autowired private ObjectMapper objectMapper;
     @Autowired private JwtService jwtService;
     @Autowired private UserRepository userRepository;
     @Autowired private CategoryRepository categoryRepository;
@@ -185,5 +187,168 @@ class SecurityAuthorizationTests {
                 .header("Authorization", "Bearer " + ownerToken))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.data.id").value(reportId.toString()));
+    }
+
+    @Test
+    @DisplayName("IDOR Fix 1 — Stranger citizen accessing another user's incident status history returns HTTP 403 Forbidden")
+    void testUserAccessOtherUserIncidentStatusHistoryForbidden() throws Exception {
+        CreateReportRequest request = new CreateReportRequest(
+            "Status History Privacy Test",
+            "Description for incident status history ownership check",
+            category.getId(),
+            location.getId(),
+            12,
+            false,
+            6,
+            6,
+            regularUser.getId()
+        );
+        ImpactRippleResponse ripple = reportApplicationService.submitReport(request);
+        UUID incidentId = ripple.getIncident().getId();
+
+        User operatorUser = userRepository.save(new User("op_hist_sec@campus.edu", "pass", "Op Hist", Role.ROLE_OPERATOR));
+
+        // Stranger citizen -> 403 Forbidden
+        mockMvc.perform(get("/api/v1/incidents/{id}/status-history", incidentId)
+                .header("Authorization", "Bearer " + jwtService.generateToken(otherUser)))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
+
+        // Reporting citizen -> 200 OK
+        mockMvc.perform(get("/api/v1/incidents/{id}/status-history", incidentId)
+                .header("Authorization", "Bearer " + jwtService.generateToken(regularUser)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data").isArray());
+
+        // Operator and Admin -> 200 OK
+        mockMvc.perform(get("/api/v1/incidents/{id}/status-history", incidentId)
+                .header("Authorization", "Bearer " + jwtService.generateToken(operatorUser)))
+            .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/incidents/{id}/status-history", incidentId)
+                .header("Authorization", "Bearer " + jwtService.generateToken(adminUser)))
+            .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("IDOR Fix 2 — Stranger citizen accessing another user's report clustering details returns HTTP 403 Forbidden")
+    void testUserAccessOtherUserReportClusteringForbidden() throws Exception {
+        CreateReportRequest request = new CreateReportRequest(
+            "Clustering Privacy Test",
+            "Description for report clustering ownership guard",
+            category.getId(),
+            location.getId(),
+            8,
+            false,
+            5,
+            5,
+            regularUser.getId()
+        );
+        ImpactRippleResponse ripple = reportApplicationService.submitReport(request);
+        UUID reportId = ripple.getReport().getId();
+
+        User operatorUser = userRepository.save(new User("op_clust_sec@campus.edu", "pass", "Op Clust", Role.ROLE_OPERATOR));
+
+        // Stranger citizen -> 403 Forbidden
+        mockMvc.perform(get("/api/v1/reports/{id}/clustering", reportId)
+                .header("Authorization", "Bearer " + jwtService.generateToken(otherUser)))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
+
+        // Reporting citizen -> 200 OK
+        mockMvc.perform(get("/api/v1/reports/{id}/clustering", reportId)
+                .header("Authorization", "Bearer " + jwtService.generateToken(regularUser)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.decision").exists());
+
+        // Operator and Admin -> 200 OK
+        mockMvc.perform(get("/api/v1/reports/{id}/clustering", reportId)
+                .header("Authorization", "Bearer " + jwtService.generateToken(operatorUser)))
+            .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/reports/{id}/clustering", reportId)
+                .header("Authorization", "Bearer " + jwtService.generateToken(adminUser)))
+            .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("IDOR Fix 3 — Citizen submitting report with another user's reporterId returns HTTP 403 Forbidden")
+    void testCitizenSubmitReportWithSpoofedReporterIdForbidden() throws Exception {
+        String citizenToken = jwtService.generateToken(regularUser);
+        String adminToken = jwtService.generateToken(adminUser);
+
+        // Spoofed reporterId by ROLE_USER -> 403 Forbidden
+        CreateReportRequest spoofedReq = new CreateReportRequest(
+            "Spoofed Reporter Report",
+            "Attempting to file complaint under another user ID",
+            category.getId(),
+            location.getId(),
+            10,
+            false,
+            5,
+            5,
+            otherUser.getId()
+        );
+        mockMvc.perform(post("/api/v1/reports")
+                .header("Authorization", "Bearer " + citizenToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(spoofedReq)))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
+
+        // Valid ROLE_USER submission with null reporterId -> 201 Created attributed to regularUser
+        CreateReportRequest selfNullReq = new CreateReportRequest(
+            "Self Reported Complaint",
+            "Valid complaint submitted with null reporterId by citizen",
+            category.getId(),
+            location.getId(),
+            10,
+            false,
+            5,
+            5,
+            null
+        );
+        mockMvc.perform(post("/api/v1/reports")
+                .header("Authorization", "Bearer " + citizenToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(selfNullReq)))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.data.report.reporter.id").value(regularUser.getId().toString()));
+
+        // Valid ROLE_USER submission with own reporterId -> 201 Created
+        CreateReportRequest selfExplicitReq = new CreateReportRequest(
+            "Self Explicit Reporter Complaint",
+            "Valid complaint submitted with matching reporterId by citizen",
+            category.getId(),
+            location.getId(),
+            10,
+            false,
+            5,
+            5,
+            regularUser.getId()
+        );
+        mockMvc.perform(post("/api/v1/reports")
+                .header("Authorization", "Bearer " + citizenToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(selfExplicitReq)))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.data.report.reporter.id").value(regularUser.getId().toString()));
+
+        // Staff (ROLE_ADMIN) filing on behalf of citizen -> 201 Created
+        CreateReportRequest adminReq = new CreateReportRequest(
+            "Admin Assisted Complaint",
+            "Admin filing complaint on behalf of a citizen user",
+            category.getId(),
+            location.getId(),
+            10,
+            false,
+            5,
+            5,
+            otherUser.getId()
+        );
+        mockMvc.perform(post("/api/v1/reports")
+                .header("Authorization", "Bearer " + adminToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(adminReq)))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.data.report.reporter.id").value(otherUser.getId().toString()));
     }
 }

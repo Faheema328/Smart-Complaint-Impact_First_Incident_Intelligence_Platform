@@ -79,12 +79,22 @@ public class ReportApplicationService {
         Location location = locationRepository.findById(request.getLocationId())
             .orElseThrow(() -> new ResourceNotFoundException("Location not found with ID: " + request.getLocationId()));
 
+        User currentUser = currentUserService.getCurrentUser().orElse(null);
+        if (currentUser != null && currentUser.getRole() == com.smartcomplaint.engine.model.enums.Role.ROLE_USER
+                && request.getReporterId() != null && !request.getReporterId().equals(currentUser.getId())) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                "Access denied: Citizens cannot submit complaints using another user's reporterId"
+            );
+        }
+
         User reporter = null;
-        if (request.getReporterId() != null) {
+        if (currentUser != null && currentUser.getRole() == com.smartcomplaint.engine.model.enums.Role.ROLE_USER) {
+            reporter = currentUser;
+        } else if (request.getReporterId() != null) {
             reporter = userRepository.findById(request.getReporterId())
                 .orElseThrow(() -> new ResourceNotFoundException("Reporter not found with ID: " + request.getReporterId()));
-        } else if (currentUserService.getCurrentUser().isPresent()) {
-            reporter = currentUserService.getCurrentUser().get();
+        } else if (currentUser != null) {
+            reporter = currentUser;
         } else {
             reporter = userRepository.findByEmail("anonymous@campus.edu")
                 .orElseGet(() -> {

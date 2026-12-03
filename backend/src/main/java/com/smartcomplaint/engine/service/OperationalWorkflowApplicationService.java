@@ -341,6 +341,15 @@ public class OperationalWorkflowApplicationService {
 
     @Transactional(readOnly = true)
     public List<StatusHistoryResponse> getIncidentStatusHistory(UUID incidentId) {
+        User currentUser = currentUserService.getCurrentUser().orElse(null);
+        if (currentUser != null && currentUser.getRole() == Role.ROLE_USER) {
+            boolean isReporter = reportRepository.findByIncidentId(incidentId).stream()
+                .anyMatch(r -> r.getReporter() != null && currentUser.getId().equals(r.getReporter().getId()));
+            if (!isReporter) {
+                throw new AccessDeniedException("Access denied: Citizens may only view status history for incidents they reported");
+            }
+        }
+
         return statusHistoryRepository.findByIncidentIdOrderByCreatedAtAsc(incidentId).stream()
             .map(entityMapper::toStatusHistoryResponse)
             .collect(Collectors.toList());
