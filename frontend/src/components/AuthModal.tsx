@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { authApi, parseApiError } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { X, Lock, LogIn, UserPlus, RefreshCw, ShieldAlert, AlertTriangle } from 'lucide-react';
+import { X, Lock, LogIn, UserPlus, RefreshCw, ShieldAlert, AlertTriangle, Eye, EyeOff } from 'lucide-react';
 
 interface AuthModalProps {
   initialMode?: 'login' | 'register' | 'admin';
@@ -18,6 +18,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode = 'login', onC
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   
   // Registration Fields
   const [name, setName] = useState('');
@@ -171,7 +172,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode = 'login', onC
           }}>
             <button
               type="button"
-              onClick={() => { setActiveTab('login'); setError(null); }}
+              onClick={() => { setActiveTab('login'); setShowPassword(false); setError(null); }}
               style={{
                 flex: 1,
                 padding: '0.5rem',
@@ -188,7 +189,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode = 'login', onC
             </button>
             <button
               type="button"
-              onClick={() => { setActiveTab('register'); setError(null); }}
+              onClick={() => { setActiveTab('register'); setShowPassword(false); setError(null); }}
               style={{
                 flex: 1,
                 padding: '0.5rem',
@@ -295,15 +296,41 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode = 'login', onC
                 <label className="form-label" style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.375rem' }}>
                   Password
                 </label>
-                <input
-                  type="password"
-                  placeholder="Enter your password"
-                  value={password}
-                  onChange={(e) => { setPassword(e.target.value); if (error) setError(null); }}
-                  className="form-control"
-                  style={{ width: '100%', padding: '0.625rem 0.875rem', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', borderRadius: '0.375rem', color: 'var(--text-main)', fontSize: '0.875rem', outline: 'none' }}
-                  required
-                />
+                <div style={{ position: 'relative', width: '100%' }}>
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    placeholder="Enter your password"
+                    value={password}
+                    onChange={(e) => { setPassword(e.target.value); if (error) setError(null); }}
+                    className="form-control"
+                    style={{ width: '100%', padding: '0.625rem 2.5rem 0.625rem 0.875rem', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', borderRadius: '0.375rem', color: 'var(--text-main)', fontSize: '0.875rem', outline: 'none' }}
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    aria-pressed={showPassword}
+                    title={showPassword ? 'Hide password' : 'Show password'}
+                    style={{
+                      position: 'absolute',
+                      right: '0.5rem',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      background: 'none',
+                      border: 'none',
+                      color: 'var(--text-muted)',
+                      cursor: 'pointer',
+                      padding: '0.375rem',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      borderRadius: '0.25rem'
+                    }}
+                  >
+                    {showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                  </button>
+                </div>
               </div>
             </>
           ) : (
