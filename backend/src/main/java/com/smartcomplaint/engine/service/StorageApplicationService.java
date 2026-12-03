@@ -11,26 +11,24 @@ import com.smartcomplaint.engine.repository.IncidentAttachmentRepository;
 import com.smartcomplaint.engine.repository.IncidentRepository;
 import com.smartcomplaint.engine.repository.ReportRepository;
 import com.smartcomplaint.engine.security.CurrentUserService;
+import com.smartcomplaint.engine.service.storage.EvidenceStorageProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
-import org.springframework.core.io.UrlResource;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
-import java.net.MalformedURLException;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.io.InputStream;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 @Service
@@ -44,30 +42,26 @@ public class StorageApplicationService {
         "image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "text/plain"
     );
 
-    private final Path rootLocation;
+    private final EvidenceStorageProvider storageProvider;
     private final IncidentAttachmentRepository attachmentRepository;
     private final IncidentRepository incidentRepository;
     private final ReportRepository reportRepository;
     private final CurrentUserService currentUserService;
 
     public StorageApplicationService(
-            @Value("${app.upload.dir:./uploads/evidence}") String uploadDir,
+            EvidenceStorageProvider storageProvider,
             IncidentAttachmentRepository attachmentRepository,
             IncidentRepository incidentRepository,
             ReportRepository reportRepository,
             CurrentUserService currentUserService) {
-        this.rootLocation = Paths.get(uploadDir).toAbsolutePath().normalize();
+        this.storageProvider = storageProvider;
         this.attachmentRepository = attachmentRepository;
         this.incidentRepository = incidentRepository;
         this.reportRepository = reportRepository;
         this.currentUserService = currentUserService;
+    }
 
-        try {
-            Files.createDirectories(this.rootLocation);
-            log.info("Initialized secure evidence upload directory at: {}", this.rootLocation);
-        } catch (IOException e) {
-            log.error("Could not initialize upload storage location", e);
-        }
+    public record EvidenceDownload(Resource resource, String fileName, String contentType, long fileSize) {
     }
 
     @Transactional
@@ -121,35 +115,62 @@ public class StorageApplicationService {
             }
         }
 
-        // Generate collision-proof file name on disk
+        // Generate collision-proof file name for backend storage
+        String resolvedContentType = (contentType != null && !contentType.isBlank())
+            ? contentType
+            : "application/octet-stream";
         String storedFilename = UUID.randomUUID().toString() + ext;
-        Path destinationFile = this.rootLocation.resolve(storedFilename).normalize();
-
-        // Path traversal guard
-        if (!destinationFile.getParent().equals(this.rootLocation)) {
-            throw new InvalidRequestException("Cannot store file outside current storage directory");
-        }
-
-        try {
-            Files.copy(file.getInputStream(), destinationFile, StandardCopyOption.REPLACE_EXISTING);
+        String storagePath;
+        try (InputStream inputStream = file.getInputStream()) {
+            storagePath = storageProvider.store(
+                incidentId,
+                storedFilename,
+                inputStream,
+                file.getSize(),
+                resolvedContentType
+            );
         } catch (IOException e) {
             log.error("Failed to store file: " + cleanName, e);
             throw new InvalidRequestException("Failed to persist file storage: " + e.getMessage());
         }
 
+        AtomicBoolean cleanedUp = new AtomicBoolean(false);
+        registerRollbackCleanup(storagePath, cleanedUp);
+
         IncidentAttachment attachment = new IncidentAttachment(
             incident,
             currentUser,
             cleanName,
-            contentType != null ? contentType : "application/octet-stream",
+            resolvedContentType,
             file.getSize(),
-            destinationFile.toString(),
+            storagePath,
             description != null ? description.trim() : null
         );
 
-        IncidentAttachment saved = attachmentRepository.save(attachment);
-        log.info("Persisted evidence attachment '{}' ({}) for incident '{}'", cleanName, storedFilename, incidentId);
-        return toResponse(saved);
+        try {
+            IncidentAttachment saved = attachmentRepository.saveAndFlush(attachment);
+            log.info("Persisted evidence attachment '{}' ({}) for incident '{}'", cleanName, storedFilename, incidentId);
+            return toResponse(saved);
+        } catch (RuntimeException | Error ex) {
+            if (cleanedUp.compareAndSet(false, true)) {
+                log.warn("Database persistence failed for attachment '{}'; removing stored object '{}'", cleanName, storagePath);
+                storageProvider.deleteQuietly(storagePath);
+            }
+            throw ex;
+        }
+    }
+
+    private void registerRollbackCleanup(String storagePath, AtomicBoolean cleanedUp) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status != STATUS_COMMITTED && cleanedUp.compareAndSet(false, true)) {
+                        storageProvider.deleteQuietly(storagePath);
+                    }
+                }
+            });
+        }
     }
 
     @Transactional(readOnly = true)
@@ -173,7 +194,7 @@ public class StorageApplicationService {
     }
 
     @Transactional(readOnly = true)
-    public Resource loadAsResource(UUID attachmentId) {
+    public EvidenceDownload loadForDownload(UUID attachmentId) {
         User currentUser = currentUserService.getCurrentUser()
             .orElseThrow(() -> new AccessDeniedException("Authentication required"));
 
@@ -189,17 +210,18 @@ public class StorageApplicationService {
             }
         }
 
-        try {
-            Path file = Paths.get(attachment.getStoragePath());
-            Resource resource = new UrlResource(file.toUri());
-            if (resource.exists() || resource.isReadable()) {
-                return resource;
-            } else {
-                throw new InvalidRequestException("Could not read file: " + attachment.getFileName());
-            }
-        } catch (MalformedURLException e) {
-            throw new InvalidRequestException("Could not read file: " + attachment.getFileName());
-        }
+        Resource resource = storageProvider.load(attachment.getStoragePath(), attachment.getFileName());
+        return new EvidenceDownload(
+            resource,
+            attachment.getFileName(),
+            attachment.getFileType(),
+            attachment.getFileSize()
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public Resource loadAsResource(UUID attachmentId) {
+        return loadForDownload(attachmentId).resource();
     }
 
     @Transactional(readOnly = true)

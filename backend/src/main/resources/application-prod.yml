@@ -45,3 +45,13 @@ logging:
 
 cors:
   allowed-origins: ${CORS_ALLOWED_ORIGINS:}
+
+app:
+  storage:
+    provider: ${APP_STORAGE_PROVIDER:r2}
+    r2:
+      endpoint: ${R2_ENDPOINT:}
+      bucket: ${R2_BUCKET:}
+      access-key-id: ${R2_ACCESS_KEY_ID:}
+      secret-access-key: ${R2_SECRET_ACCESS_KEY:}
+      region: ${R2_REGION:auto}

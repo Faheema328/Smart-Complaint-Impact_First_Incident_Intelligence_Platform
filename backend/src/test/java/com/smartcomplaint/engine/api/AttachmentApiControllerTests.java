@@ -337,4 +337,49 @@ class AttachmentApiControllerTests {
             .andExpect(jsonPath("$.data.attachment.fileName").value("fluke_reading.pdf"))
             .andExpect(jsonPath("$.data.attachment.description").value("Multimeter calibration certificate"));
     }
+
+    @Test
+    @DisplayName("11. Missing Stored File — Deleted local file returns clean HTTP 404 instead of 500")
+    void testMissingLocalFileReturnsNotFound() throws Exception {
+        MockMultipartFile file = new MockMultipartFile("file", "ephemeral_proof.png", "image/png", new byte[]{7, 8, 9});
+        MvcResult uploadResult = mockMvc.perform(multipart("/api/v1/incidents/{id}/attachments", incidentA.getId())
+                .file(file)
+                .header("Authorization", "Bearer " + tokenCitizenA))
+            .andExpect(status().isCreated())
+            .andReturn();
+
+        UUID attId = UUID.fromString(objectMapper.readTree(uploadResult.getResponse().getContentAsString()).path("data").path("id").asText());
+        IncidentAttachment attachment = attachmentRepository.findById(attId).orElseThrow();
+        Files.deleteIfExists(Paths.get(attachment.getStoragePath()));
+
+        mockMvc.perform(get("/api/v1/attachments/{id}/download", attId)
+                .header("Authorization", "Bearer " + tokenCitizenA))
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.error.code").value("RESOURCE_NOT_FOUND"));
+    }
+
+    @Test
+    @DisplayName("12. Content-Type Spoofing Guard — .txt uploaded with text/html Content-Type downloads as text/plain with nosniff")
+    void testSpoofedHtmlContentTypeOnTxtAttachmentServesTextPlainWithNosniff() throws Exception {
+        byte[] payload = "<script>alert('xss')</script>".getBytes();
+        MockMultipartFile spoofedFile = new MockMultipartFile(
+            "file", "diagnostic_log.txt", "text/html", payload
+        );
+
+        MvcResult uploadResult = mockMvc.perform(multipart("/api/v1/incidents/{id}/attachments", incidentA.getId())
+                .file(spoofedFile)
+                .header("Authorization", "Bearer " + tokenCitizenA))
+            .andExpect(status().isCreated())
+            .andReturn();
+
+        UUID attId = UUID.fromString(objectMapper.readTree(uploadResult.getResponse().getContentAsString()).path("data").path("id").asText());
+        trackCleanup(attId);
+
+        mockMvc.perform(get("/api/v1/attachments/{id}/download", attId)
+                .header("Authorization", "Bearer " + tokenCitizenA))
+            .andExpect(status().isOk())
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Content-Type", startsWith("text/plain")))
+            .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("X-Content-Type-Options", "nosniff"))
+            .andExpect(content().bytes(payload));
+    }
 }

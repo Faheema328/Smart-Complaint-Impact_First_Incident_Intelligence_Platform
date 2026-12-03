@@ -4,22 +4,34 @@ import com.smartcomplaint.engine.dto.common.ApiResponse;
 import com.smartcomplaint.engine.dto.response.IncidentAttachmentResponse;
 import com.smartcomplaint.engine.service.StorageApplicationService;
 import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.MediaTypeFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Paths;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1")
 public class AttachmentController {
+
+    private static final Map<String, MediaType> EXTENSION_MEDIA_TYPES = Map.of(
+        ".jpg", MediaType.IMAGE_JPEG,
+        ".jpeg", MediaType.IMAGE_JPEG,
+        ".png", MediaType.IMAGE_PNG,
+        ".webp", MediaType.parseMediaType("image/webp"),
+        ".gif", MediaType.IMAGE_GIF,
+        ".pdf", MediaType.APPLICATION_PDF,
+        ".txt", MediaType.TEXT_PLAIN
+    );
 
     private final StorageApplicationService storageService;
 
@@ -44,19 +56,37 @@ public class AttachmentController {
 
     @GetMapping("/attachments/{id}/download")
     public ResponseEntity<Resource> downloadAttachment(@PathVariable UUID id) {
-        Resource resource = storageService.loadAsResource(id);
+        StorageApplicationService.EvidenceDownload download = storageService.loadForDownload(id);
+        MediaType mediaType = resolveMediaTypeFromFilename(download.fileName());
+        ContentDisposition disposition = ContentDisposition.inline()
+            .filename(download.fileName(), StandardCharsets.UTF_8)
+            .build();
 
-        String contentType = "application/octet-stream";
-        try {
-            String probeType = Files.probeContentType(Paths.get(resource.getFile().getAbsolutePath()));
-            if (probeType != null) {
-                contentType = probeType;
+        ResponseEntity.BodyBuilder responseBuilder = ResponseEntity.ok()
+            .contentType(mediaType)
+            .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+            .header("X-Content-Type-Options", "nosniff");
+
+        if (download.fileSize() > 0) {
+            responseBuilder.contentLength(download.fileSize());
+        }
+
+        return responseBuilder.body(download.resource());
+    }
+
+    private MediaType resolveMediaTypeFromFilename(String fileName) {
+        if (fileName != null) {
+            int dotIdx = fileName.lastIndexOf('.');
+            if (dotIdx != -1) {
+                String ext = fileName.substring(dotIdx).toLowerCase(Locale.ROOT);
+                MediaType mapped = EXTENSION_MEDIA_TYPES.get(ext);
+                if (mapped != null) {
+                    return mapped;
+                }
             }
-        } catch (IOException ignored) {}
-
-        return ResponseEntity.ok()
-            .contentType(MediaType.parseMediaType(contentType))
-            .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + resource.getFilename() + "\"")
-            .body(resource);
+            return MediaTypeFactory.getMediaType(fileName)
+                .orElse(MediaType.APPLICATION_OCTET_STREAM);
+        }
+        return MediaType.APPLICATION_OCTET_STREAM;
     }
 }
