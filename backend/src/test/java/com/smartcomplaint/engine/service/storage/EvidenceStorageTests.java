@@ -18,6 +18,9 @@ import com.smartcomplaint.engine.service.StorageApplicationService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.core.io.Resource;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -62,13 +65,18 @@ class EvidenceStorageTests {
     @TempDir
     Path tempDir;
 
-    private static final R2StorageProperties TEST_R2_PROPS = new R2StorageProperties(
-        "https://example-account.r2.cloudflarestorage.com",
+    private static final S3StorageProperties SUPABASE_TEST_PROPS = new S3StorageProperties(
+        "https://xyzprojectref.storage.supabase.co/storage/v1/s3",
         "smart-complaint-evidence",
         "test-access-key",
         "test-secret-key",
-        "auto"
+        "ap-south-1"
     );
+
+    @Configuration
+    @EnableConfigurationProperties(S3StorageProperties.class)
+    static class StoragePropertiesTestConfig {
+    }
 
     @Test
     @DisplayName("LocalEvidenceStorageProvider stores, loads, and cleans up files safely")
@@ -105,10 +113,10 @@ class EvidenceStorageTests {
     }
 
     @Test
-    @DisplayName("CloudflareR2StorageProvider uploads object key and streams downloads without local filesystem dependency")
-    void r2ProviderUploadAndStreamingDownload() throws Exception {
+    @DisplayName("S3CompatibleStorageProvider uploads object key and streams downloads without local filesystem dependency")
+    void s3ProviderUploadAndStreamingDownload() throws Exception {
         InMemoryS3Fake fakeS3 = new InMemoryS3Fake();
-        CloudflareR2StorageProvider provider = new CloudflareR2StorageProvider(fakeS3.asClient(), TEST_R2_PROPS);
+        S3CompatibleStorageProvider provider = new S3CompatibleStorageProvider(fakeS3.asClient(), SUPABASE_TEST_PROPS);
 
         UUID incidentId = UUID.randomUUID();
         byte[] pngBytes = new byte[]{(byte) 0x89, 'P', 'N', 'G', 1, 2, 3};
@@ -138,10 +146,10 @@ class EvidenceStorageTests {
     }
 
     @Test
-    @DisplayName("CloudflareR2StorageProvider handles missing R2 objects and legacy filesystem paths with 404 ResourceNotFoundException")
-    void r2ProviderHandlesMissingObjectsAndLegacyPathsGracefully() {
+    @DisplayName("S3CompatibleStorageProvider handles missing objects and legacy filesystem paths with 404 ResourceNotFoundException")
+    void s3ProviderHandlesMissingObjectsAndLegacyPathsGracefully() {
         InMemoryS3Fake fakeS3 = new InMemoryS3Fake();
-        CloudflareR2StorageProvider provider = new CloudflareR2StorageProvider(fakeS3.asClient(), TEST_R2_PROPS);
+        S3CompatibleStorageProvider provider = new S3CompatibleStorageProvider(fakeS3.asClient(), SUPABASE_TEST_PROPS);
 
         assertThatThrownBy(() -> provider.load("/app/uploads/evidence/legacy.png", "legacy.png"))
             .isInstanceOf(ResourceNotFoundException.class);
@@ -155,10 +163,10 @@ class EvidenceStorageTests {
     }
 
     @Test
-    @DisplayName("StorageApplicationService cleans up uploaded R2 object when database persistence fails")
-    void databasePersistenceFailureCleansUpUploadedR2Object() {
+    @DisplayName("StorageApplicationService cleans up uploaded object when database persistence fails")
+    void databasePersistenceFailureCleansUpUploadedObject() {
         InMemoryS3Fake fakeS3 = new InMemoryS3Fake();
-        CloudflareR2StorageProvider r2Provider = new CloudflareR2StorageProvider(fakeS3.asClient(), TEST_R2_PROPS);
+        S3CompatibleStorageProvider s3Provider = new S3CompatibleStorageProvider(fakeS3.asClient(), SUPABASE_TEST_PROPS);
 
         UUID incidentId = UUID.randomUUID();
         User citizen = new User("citizen@campus.edu", "hash", "Citizen One", Role.ROLE_USER);
@@ -173,7 +181,7 @@ class EvidenceStorageTests {
         ReportRepository reportRepo = stubReportRepo(Map.of(incidentId, List.of(report)));
 
         StorageApplicationService service = new StorageApplicationService(
-            r2Provider, failingAttachmentRepo, incidentRepo, reportRepo, fixedUserService(citizen)
+            s3Provider, failingAttachmentRepo, incidentRepo, reportRepo, fixedUserService(citizen)
         );
 
         MockMultipartFile file = new MockMultipartFile(
@@ -191,10 +199,10 @@ class EvidenceStorageTests {
     }
 
     @Test
-    @DisplayName("StorageApplicationService enforces citizen ownership checks when using R2 provider")
-    void citizenAuthorizationEnforcedWithR2Provider() {
+    @DisplayName("StorageApplicationService enforces citizen ownership checks when using S3-compatible provider")
+    void citizenAuthorizationEnforcedWithS3Provider() {
         InMemoryS3Fake fakeS3 = new InMemoryS3Fake();
-        CloudflareR2StorageProvider r2Provider = new CloudflareR2StorageProvider(fakeS3.asClient(), TEST_R2_PROPS);
+        S3CompatibleStorageProvider s3Provider = new S3CompatibleStorageProvider(fakeS3.asClient(), SUPABASE_TEST_PROPS);
 
         UUID incidentId = UUID.randomUUID();
         UUID attachmentId = UUID.randomUUID();
@@ -220,7 +228,7 @@ class EvidenceStorageTests {
         stored.setId(attachmentId);
 
         StorageApplicationService service = new StorageApplicationService(
-            r2Provider,
+            s3Provider,
             stubAttachmentRepo(Map.of(attachmentId, stored), false),
             stubIncidentRepo(Map.of(incidentId, incident)),
             stubReportRepo(Map.of(incidentId, List.of(report))),
@@ -238,10 +246,10 @@ class EvidenceStorageTests {
     }
 
     @Test
-    @DisplayName("AttachmentController streams InputStreamResource from R2 without resource.getFile() and handles MaxUploadSizeExceededException")
-    void attachmentControllerStreamsR2ResourceAndHandlesMaxUploadSize() throws Exception {
+    @DisplayName("AttachmentController streams InputStreamResource from S3 without resource.getFile() and handles MaxUploadSizeExceededException")
+    void attachmentControllerStreamsS3ResourceAndHandlesMaxUploadSize() throws Exception {
         InMemoryS3Fake fakeS3 = new InMemoryS3Fake();
-        CloudflareR2StorageProvider r2Provider = new CloudflareR2StorageProvider(fakeS3.asClient(), TEST_R2_PROPS);
+        S3CompatibleStorageProvider s3Provider = new S3CompatibleStorageProvider(fakeS3.asClient(), SUPABASE_TEST_PROPS);
 
         UUID incidentId = UUID.randomUUID();
         User owner = new User("owner@campus.edu", "hash", "Owner", Role.ROLE_USER);
@@ -253,14 +261,14 @@ class EvidenceStorageTests {
 
         Map<UUID, IncidentAttachment> attachmentStore = new HashMap<>();
         StorageApplicationService service = new StorageApplicationService(
-            r2Provider,
+            s3Provider,
             stubAttachmentRepo(attachmentStore, false),
             stubIncidentRepo(Map.of(incidentId, incident)),
             stubReportRepo(Map.of(incidentId, List.of(report))),
             fixedUserService(owner)
         );
 
-        byte[] content = "streamed-from-r2".getBytes(StandardCharsets.UTF_8);
+        byte[] content = "streamed-from-supabase-s3".getBytes(StandardCharsets.UTF_8);
         MockMultipartFile upload = new MockMultipartFile("file", "meter_log.txt", "text/plain", content);
         IncidentAttachmentResponse uploaded = service.store(incidentId, upload, "Meter log");
         assertThat(uploaded.getDownloadUrl()).startsWith("/api/v1/attachments/").endsWith("/download");
@@ -275,6 +283,7 @@ class EvidenceStorageTests {
             .andExpect(status().isOk())
             .andExpect(header().string("Content-Type", org.hamcrest.Matchers.startsWith("text/plain")))
             .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.containsString("meter_log.txt")))
+            .andExpect(header().string("X-Content-Type-Options", "nosniff"))
             .andExpect(content().bytes(content));
 
         GlobalExceptionHandler handler = new GlobalExceptionHandler();
@@ -283,6 +292,87 @@ class EvidenceStorageTests {
         assertThat(oversizedResponse.getBody()).isNotNull();
         assertThat(oversizedResponse.getBody().getError().code()).isEqualTo("FILE_TOO_LARGE");
         assertThat(oversizedResponse.getBody().getError().message()).isEqualTo("File exceeds maximum allowed size of 10MB");
+    }
+
+    @Test
+    @DisplayName("S3StorageProperties and S3CompatibleStorageProvider enforce explicit region, valid Supabase endpoint, and path-style access")
+    void supabaseEndpointExplicitRegionValidationAndPathStyleAccess() {
+        // 1. Default region must be blank (no R2-specific 'auto' default)
+        S3StorageProperties defaultProps = new S3StorageProperties();
+        assertThat(defaultProps.getRegion()).isEmpty();
+        assertThat(defaultProps.isConfigured()).isFalse();
+
+        // 2. Missing region is rejected even when endpoint, bucket, and credentials are present
+        S3StorageProperties missingRegionProps = new S3StorageProperties(
+            "https://xyzprojectref.storage.supabase.co/storage/v1/s3",
+            "smart-complaint-evidence",
+            "access-key",
+            "secret-key",
+            "   "
+        );
+        assertThat(missingRegionProps.isConfigured()).isFalse();
+        S3CompatibleStorageProvider missingRegionProvider = new S3CompatibleStorageProvider(missingRegionProps);
+        assertThatThrownBy(missingRegionProvider::buildS3Client)
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("STORAGE_REGION");
+
+        // 3. Endpoint without scheme/host is rejected
+        S3StorageProperties invalidEndpointProps = new S3StorageProperties(
+            "xyzprojectref.storage.supabase.co/storage/v1/s3",
+            "smart-complaint-evidence",
+            "access-key",
+            "secret-key",
+            "us-east-1"
+        );
+        S3CompatibleStorageProvider invalidEndpointProvider = new S3CompatibleStorageProvider(invalidEndpointProps);
+        assertThatThrownBy(invalidEndpointProvider::buildS3Client)
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("scheme and host");
+
+        // 4. Path-style access is always enabled
+        assertThat(S3CompatibleStorageProvider.buildServiceConfiguration().pathStyleAccessEnabled()).isTrue();
+
+        // 5. Valid Supabase S3 config builds S3Client cleanly and configures endpoint/region
+        assertThat(SUPABASE_TEST_PROPS.isConfigured()).isTrue();
+        S3CompatibleStorageProvider validProvider = new S3CompatibleStorageProvider(SUPABASE_TEST_PROPS);
+        try (S3Client builtClient = validProvider.buildS3Client()) {
+            assertThat(builtClient.serviceClientConfiguration().endpointOverride())
+                .hasValue(java.net.URI.create("https://xyzprojectref.storage.supabase.co/storage/v1/s3"));
+            assertThat(builtClient.serviceClientConfiguration().region().id()).isEqualTo("ap-south-1");
+        }
+    }
+
+    @Test
+    @DisplayName("Storage provider conditional wiring supports s3, supabase, legacy r2, and local fallback")
+    void storageProviderConditionalWiringSupportsSupabaseAndLegacyR2() {
+        ApplicationContextRunner runner = new ApplicationContextRunner()
+            .withUserConfiguration(
+                StoragePropertiesTestConfig.class,
+                LocalEvidenceStorageProvider.class,
+                S3CompatibleStorageProvider.class
+            );
+
+        runner.run(ctx -> {
+            assertThat(ctx).hasSingleBean(LocalEvidenceStorageProvider.class);
+            assertThat(ctx).doesNotHaveBean(S3CompatibleStorageProvider.class);
+        });
+
+        for (String providerValue : List.of("s3", "supabase", "r2")) {
+            runner.withPropertyValues(
+                "app.storage.provider=" + providerValue,
+                "app.storage.s3.endpoint=https://xyzprojectref.storage.supabase.co/storage/v1/s3",
+                "app.storage.s3.region=us-east-1",
+                "app.storage.s3.bucket=smart-complaint-evidence",
+                "app.storage.s3.access-key-id=test-key",
+                "app.storage.s3.secret-access-key=test-secret"
+            ).run(ctx -> {
+                assertThat(ctx).hasSingleBean(S3CompatibleStorageProvider.class);
+                assertThat(ctx).doesNotHaveBean(LocalEvidenceStorageProvider.class);
+                S3StorageProperties props = ctx.getBean(S3StorageProperties.class);
+                assertThat(props.isConfigured()).isTrue();
+                assertThat(props.getRegion()).isEqualTo("us-east-1");
+            });
+        }
     }
 
     private static CurrentUserService fixedUserService(User user) {
