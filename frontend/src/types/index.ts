@@ -51,14 +51,20 @@ export interface UserSummaryResponse {
   role: string;
 }
 
+export type PriorityLevel = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+
 export interface IncidentSummaryResponse {
   id: number | string;
+  reportId?: string;
+  incidentId?: string | null;
+  hasLinkedIncident?: boolean;
+  reportStatus?: string;
   displayId?: string;
   title: string;
   description: string;
   priorityScore: number;
   currentPriorityScore?: number;
-  priorityLevel: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+  priorityLevel: PriorityLevel;
   currentStatus: string;
   categoryName?: string;
   category?: string | CategoryResponse;
@@ -77,6 +83,17 @@ export interface IncidentSummaryResponse {
   citizenName?: string;
   resolutionNotes?: string;
   status?: string;
+}
+
+export interface CitizenTrackedReport
+  extends Omit<IncidentSummaryResponse, 'priorityScore' | 'currentPriorityScore' | 'priorityLevel'> {
+  reportId: string;
+  incidentId: string | null;
+  hasLinkedIncident: boolean;
+  reportStatus: string;
+  priorityScore: number | null;
+  currentPriorityScore?: number | null;
+  priorityLevel: PriorityLevel | null;
 }
 
 export interface ResolutionRecordResponse {

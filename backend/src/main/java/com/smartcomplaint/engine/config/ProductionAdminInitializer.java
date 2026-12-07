@@ -48,7 +48,13 @@ public class ProductionAdminInitializer implements CommandLineRunner {
         }
 
         String normalizedEmail = adminEmail.trim().toLowerCase();
-        User user = userRepository.findByEmail(normalizedEmail).orElseGet(User::new);
+        var existingAdmin = userRepository.findByEmail(normalizedEmail);
+        if (existingAdmin.isPresent()) {
+            log.info("Production admin bootstrap: Administrator account already exists for {}; preserving existing record.", normalizedEmail);
+            return;
+        }
+
+        User user = new User();
         user.setEmail(normalizedEmail);
         user.setPasswordHash(passwordEncoder.encode(adminPassword.trim()));
         user.setFullName("System Administrator");

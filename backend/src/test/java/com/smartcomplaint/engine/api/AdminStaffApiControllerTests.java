@@ -2,6 +2,7 @@ package com.smartcomplaint.engine.api;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartcomplaint.engine.dto.request.CreateStaffRequest;
+import com.smartcomplaint.engine.dto.request.UpdateStaffStatusRequest;
 import com.smartcomplaint.engine.model.entity.User;
 import com.smartcomplaint.engine.model.enums.Role;
 import com.smartcomplaint.engine.repository.UserRepository;
@@ -20,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -123,5 +125,47 @@ class AdminStaffApiControllerTests {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.data").isArray())
             .andExpect(jsonPath("$.data[0].email").exists());
+    }
+
+    @Test
+    @DisplayName("7. Admin can deactivate and reactivate an operator via PATCH /api/v1/admin/staff/{id}/status")
+    @WithMockUser(username = "admin_staff_test@campus.edu", authorities = {"ROLE_ADMIN"})
+    void testAdminCanDeactivateAndReactivateOperator() throws Exception {
+        mockMvc.perform(patch("/api/v1/admin/staff/{id}/status", operatorUser.getId())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(new UpdateStaffStatusRequest(false))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.active").value(false));
+
+        assertFalse(userRepository.findById(operatorUser.getId()).orElseThrow().isActive());
+
+        mockMvc.perform(patch("/api/v1/admin/staff/{id}/status", operatorUser.getId())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(new UpdateStaffStatusRequest(true))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.active").value(true));
+
+        assertTrue(userRepository.findById(operatorUser.getId()).orElseThrow().isActive());
+    }
+
+    @Test
+    @DisplayName("8. Admin cannot deactivate their own active session account — Returns 400 Bad Request")
+    @WithMockUser(username = "admin_staff_test@campus.edu", authorities = {"ROLE_ADMIN"})
+    void testAdminCannotDeactivateSelf() throws Exception {
+        mockMvc.perform(patch("/api/v1/admin/staff/{id}/status", adminUser.getId())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(new UpdateStaffStatusRequest(false))))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"));
+    }
+
+    @Test
+    @DisplayName("9. Operator cannot update staff status — Returns 403 Forbidden")
+    @WithMockUser(username = "operator_staff_test@campus.edu", authorities = {"ROLE_OPERATOR"})
+    void testOperatorCannotUpdateStaffStatus() throws Exception {
+        mockMvc.perform(patch("/api/v1/admin/staff/{id}/status", operatorUser.getId())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(new UpdateStaffStatusRequest(false))))
+            .andExpect(status().isForbidden());
     }
 }

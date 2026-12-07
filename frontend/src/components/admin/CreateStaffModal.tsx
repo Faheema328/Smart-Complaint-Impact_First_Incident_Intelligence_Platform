@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { staffApi, parseApiError } from '../../api/client';
 import { StateBanner } from '../common/StateBanner';
-import { X, UserPlus, RefreshCw } from 'lucide-react';
+import { X, UserPlus, RefreshCw, Shield } from 'lucide-react';
 
 interface CreateStaffModalProps {
   onClose: () => void;
@@ -13,7 +13,6 @@ export const CreateStaffModal: React.FC<CreateStaffModalProps> = ({ onClose, onS
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
-  const [role, setRole] = useState<'ROLE_OPERATOR' | 'ROLE_ADMIN'>('ROLE_OPERATOR');
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,14 +42,27 @@ export const CreateStaffModal: React.FC<CreateStaffModalProps> = ({ onClose, onS
     setIsLoading(true);
     setError(null);
 
+    const cleanName = (fullName || username).trim();
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanName || !cleanEmail) {
+      setError('Full name and email address are required.');
+      setIsLoading(false);
+      return;
+    }
+    if (password.length < 6) {
+      setError('Temporary password must be at least 6 characters.');
+      setIsLoading(false);
+      return;
+    }
+
     try {
       await staffApi.createStaff({
-        name: fullName || username,
-        username,
+        name: cleanName,
+        username: username.trim() || cleanEmail,
         password,
-        fullName,
-        email,
-        roles: [role]
+        fullName: cleanName,
+        email: cleanEmail,
+        roles: ['ROLE_OPERATOR']
       });
       onStaffCreated();
     } catch (err) {
@@ -109,15 +121,25 @@ export const CreateStaffModal: React.FC<CreateStaffModalProps> = ({ onClose, onS
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <div>
-            <label className="form-label">Role Privilege *</label>
-            <select
-              value={role}
-              onChange={(e) => setRole(e.target.value as any)}
+            <label className="form-label">Assigned Role</label>
+            <div
               className="form-control"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                backgroundColor: 'rgba(56, 189, 248, 0.08)',
+                borderColor: 'rgba(56, 189, 248, 0.25)',
+                color: '#7DD3FC',
+                fontWeight: 600
+              }}
             >
-              <option value="ROLE_OPERATOR">Operator (ROLE_OPERATOR)</option>
-              <option value="ROLE_ADMIN">Administrator (ROLE_ADMIN)</option>
-            </select>
+              <Shield size={14} />
+              <span>Operator (ROLE_OPERATOR)</span>
+            </div>
+            <p style={{ margin: '0.3rem 0 0', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+              Staff provisioning creates Incident Operator accounts.
+            </p>
           </div>
 
           <div>
@@ -160,10 +182,11 @@ export const CreateStaffModal: React.FC<CreateStaffModalProps> = ({ onClose, onS
             <label className="form-label">Temporary Password *</label>
             <input
               type="password"
-              placeholder="••••••••"
+              placeholder="Minimum 6 characters"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="form-control"
+              minLength={6}
               required
             />
           </div>

@@ -1,19 +1,14 @@
 import React from 'react';
-import { IncidentSummaryResponse } from '../../types';
 import { FileText, Clock, CheckCircle2 } from 'lucide-react';
 import { MetricCard } from '../common/MetricCard';
+import { calculateCitizenMetrics, TrackableReportItem } from '../../utils/citizenTracking';
 
 interface CitizenMetricsStripProps {
-  incidents: IncidentSummaryResponse[];
+  incidents: TrackableReportItem[];
 }
 
 export const CitizenMetricsStrip: React.FC<CitizenMetricsStripProps> = ({ incidents = [] }) => {
-  const safeList = Array.isArray(incidents) ? incidents : [];
-  const total = safeList.length;
-  const investigating = safeList.filter(
-    i => i.currentStatus === 'INVESTIGATING' || i.currentStatus === 'IN_PROGRESS' || i.currentStatus === 'ASSIGNED'
-  ).length;
-  const resolved = safeList.filter(i => i.currentStatus === 'RESOLVED').length;
+  const { total, investigating, resolved } = calculateCitizenMetrics(incidents);
 
   return (
     <div style={{

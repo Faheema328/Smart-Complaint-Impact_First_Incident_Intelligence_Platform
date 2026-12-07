@@ -45,7 +45,7 @@ class AuthApiControllerTests {
     @Test
     @DisplayName("POST /api/v1/auth/register — Registers new user with BCrypt hash, default ROLE_USER, and returns JWT token")
     void testRegisterSuccess() throws Exception {
-        RegisterRequest request = new RegisterRequest("new_auth@campus.edu", "Password123", "New Student");
+        RegisterRequest request = new RegisterRequest("New.Auth@Example.COM", "Password123", "  New Student  ");
 
         MvcResult result = mockMvc.perform(post("/api/v1/auth/register")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -53,7 +53,8 @@ class AuthApiControllerTests {
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.accessToken").exists())
             .andExpect(jsonPath("$.tokenType").value("Bearer"))
-            .andExpect(jsonPath("$.user.email").value("new_auth@campus.edu"))
+            .andExpect(jsonPath("$.user.email").value("new.auth@example.com"))
+            .andExpect(jsonPath("$.user.fullName").value("New Student"))
             .andExpect(jsonPath("$.user.role").value("ROLE_USER"))
             .andExpect(jsonPath("$.password").doesNotExist())
             .andExpect(jsonPath("$.passwordHash").doesNotExist())
@@ -61,8 +62,40 @@ class AuthApiControllerTests {
             .andExpect(jsonPath("$.user.passwordHash").doesNotExist())
             .andReturn();
 
-        User savedUser = userRepository.findByEmail("new_auth@campus.edu").orElseThrow();
+        User savedUser = userRepository.findByEmail("new.auth@example.com").orElseThrow();
         assertThat(passwordEncoder.matches("Password123", savedUser.getPasswordHash())).isTrue();
+
+        // Registered user can immediately authenticate with that email and password
+        LoginRequest loginRequest = new LoginRequest("new.auth@example.com", "Password123");
+        mockMvc.perform(post("/api/v1/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(loginRequest)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.accessToken").exists())
+            .andExpect(jsonPath("$.user.email").value("new.auth@example.com"));
+    }
+
+    @Test
+    @DisplayName("POST /api/v1/auth/register — Rejects invalid email, short password, and short full name")
+    void testRegisterValidationFailures() throws Exception {
+        RegisterRequest invalidEmailAndShortPassword = new RegisterRequest("not-an-email", "12345", "Valid Name");
+
+        mockMvc.perform(post("/api/v1/auth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(invalidEmailAndShortPassword)))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error.code").value("VALIDATION_FAILED"))
+            .andExpect(jsonPath("$.error.details", hasItem(containsString("email:"))))
+            .andExpect(jsonPath("$.error.details", hasItem(containsString("password:"))));
+
+        RegisterRequest paddedShortName = new RegisterRequest("valid@example.com", "Password123", " A ");
+
+        mockMvc.perform(post("/api/v1/auth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(paddedShortName)))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"))
+            .andExpect(jsonPath("$.error.message", containsString("Full name")));
     }
 
     @Test

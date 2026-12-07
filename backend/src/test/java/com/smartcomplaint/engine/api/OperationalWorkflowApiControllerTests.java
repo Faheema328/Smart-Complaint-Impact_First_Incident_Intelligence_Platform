@@ -3,6 +3,8 @@ package com.smartcomplaint.engine.api;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartcomplaint.engine.dto.request.AssignIncidentRequest;
 import com.smartcomplaint.engine.dto.request.UpdateStatusRequest;
+import com.smartcomplaint.engine.engine.model.IncidentPriorityContext;
+import com.smartcomplaint.engine.engine.service.IncidentPriorityService;
 import com.smartcomplaint.engine.model.entity.*;
 import com.smartcomplaint.engine.model.enums.*;
 import com.smartcomplaint.engine.repository.*;
@@ -43,6 +45,7 @@ class OperationalWorkflowApiControllerTests {
     @Autowired private StatusHistoryRepository statusHistoryRepository;
     @Autowired private ResolutionRecordRepository resolutionRecordRepository;
     @Autowired private AuditLogRepository auditLogRepository;
+    @Autowired private IncidentPriorityService priorityService;
 
     private User adminUser;
     private User operatorUser;
@@ -387,5 +390,41 @@ class OperationalWorkflowApiControllerTests {
                 .content(objectMapper.writeValueAsString(reqCloseByAdmin)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.currentStatus").value("CLOSED"));
+    }
+
+    @Test
+    @DisplayName("21. Priority Heap Sync — Resolving an incident immediately evicts it from the active Max-Heap queue")
+    void resolvingIncidentRemovesItFromPriorityHeap() throws Exception {
+        IncidentPriorityContext ctx = new IncidentPriorityContext(
+            testIncident.getId(), 8, 8, 25, true, testIncident.getCategory().getDefaultSeverityWeight(), java.time.Instant.now()
+        );
+        priorityService.insertOrUpdateIncident(ctx);
+        assertThat(priorityService.containsIncident(testIncident.getId())).isTrue();
+
+        testIncident.setAssignedUser(operatorUser);
+        testIncident.setCurrentStatus(IncidentStatus.IN_PROGRESS);
+        incidentRepository.save(testIncident);
+
+        UpdateStatusRequest resolveRequest = new UpdateStatusRequest(
+            IncidentStatus.RESOLVED,
+            "Resolved and verified",
+            "Replaced pipe segment",
+            "Joint crack",
+            null
+        );
+
+        mockMvc.perform(post("/api/v1/incidents/" + testIncident.getId() + "/status")
+                .header("Authorization", "Bearer " + operatorToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(resolveRequest)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.currentStatus").value("RESOLVED"));
+
+        assertThat(priorityService.containsIncident(testIncident.getId())).isFalse();
+
+        mockMvc.perform(get("/api/v1/incidents/queue")
+                .header("Authorization", "Bearer " + adminToken))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data[?(@.incidentId=='" + testIncident.getId() + "')]").isEmpty());
     }
 }

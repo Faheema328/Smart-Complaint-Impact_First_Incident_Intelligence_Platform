@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -23,6 +24,12 @@ import java.util.stream.Collectors;
 public class NotificationApplicationService {
 
     private static final Logger log = LoggerFactory.getLogger(NotificationApplicationService.class);
+
+    private static final Set<NotificationType> RECURRING_WORKFLOW_TYPES = Set.of(
+        NotificationType.INCIDENT_ASSIGNED,
+        NotificationType.CLARIFICATION_REQUESTED,
+        NotificationType.CLARIFICATION_RESPONDED
+    );
 
     private final NotificationRepository notificationRepository;
     private final CurrentUserService currentUserService;
@@ -42,10 +49,15 @@ public class NotificationApplicationService {
 
         UUID incidentId = (incident != null) ? incident.getId() : null;
 
-        // Prevent duplicate notification for same recipient, incident, and type
-        if (incidentId != null && notificationRepository.existsByRecipientIdAndIncidentIdAndType(recipient.getId(), incidentId, type)) {
-            log.debug("Duplicate notification prevented for recipient={}, incident={}, type={}", recipient.getEmail(), incidentId, type);
-            return null;
+        // Prevent duplicate unread notification bursts while allowing follow-up clarifications and reassignments once read
+        if (incidentId != null) {
+            boolean duplicateExists = RECURRING_WORKFLOW_TYPES.contains(type)
+                ? notificationRepository.existsByRecipientIdAndIncidentIdAndTypeAndIsReadFalse(recipient.getId(), incidentId, type)
+                : notificationRepository.existsByRecipientIdAndIncidentIdAndType(recipient.getId(), incidentId, type);
+            if (duplicateExists) {
+                log.debug("Duplicate notification prevented for recipient={}, incident={}, type={}", recipient.getEmail(), incidentId, type);
+                return null;
+            }
         }
 
         Notification notification = new Notification(recipient, incident, title, message, type);

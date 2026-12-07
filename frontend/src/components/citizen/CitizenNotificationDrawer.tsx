@@ -24,13 +24,15 @@ interface Props {
   onClose: () => void;
   onNotificationRead?: () => void;
   onSelectIncident?: (incidentId: string | number) => void;
+  portalLabel?: string;
 }
 
 export const CitizenNotificationDrawer: React.FC<Props> = ({
   isOpen,
   onClose,
   onNotificationRead,
-  onSelectIncident
+  onSelectIncident,
+  portalLabel = 'CITIZEN TELEMETRY'
 }) => {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [filter, setFilter] = useState<'ALL' | 'UNREAD'>('ALL');
@@ -225,7 +227,7 @@ export const CitizenNotificationDrawer: React.FC<Props> = ({
           <div style={{ minWidth: 0, flex: 1, marginRight: '1rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.2rem' }}>
               <span className="th-badge th-badge-cyan" style={{ fontSize: '0.6875rem' }}>
-                CITIZEN TELEMETRY
+                {portalLabel}
               </span>
               {unreadCount > 0 && (
                 <span

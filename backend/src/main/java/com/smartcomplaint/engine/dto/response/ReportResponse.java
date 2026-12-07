@@ -1,5 +1,7 @@
 package com.smartcomplaint.engine.dto.response;
 
+import com.smartcomplaint.engine.model.enums.IncidentStatus;
+import com.smartcomplaint.engine.model.enums.PriorityLevel;
 import com.smartcomplaint.engine.model.enums.ReportStatus;
 
 import java.time.Instant;
@@ -20,6 +22,9 @@ public class ReportResponse {
     private UserSummaryResponse reporter;
     private UUID incidentId;
     private String incidentDisplayId;
+    private IncidentStatus incidentStatus;
+    private Double priorityScore;
+    private PriorityLevel priorityLevel;
     private Instant createdAt;
     private Instant updatedAt;
 
@@ -88,6 +93,15 @@ public class ReportResponse {
 
     public String getIncidentDisplayId() { return incidentDisplayId; }
     public void setIncidentDisplayId(String incidentDisplayId) { this.incidentDisplayId = incidentDisplayId; }
+
+    public IncidentStatus getIncidentStatus() { return incidentStatus; }
+    public void setIncidentStatus(IncidentStatus incidentStatus) { this.incidentStatus = incidentStatus; }
+
+    public Double getPriorityScore() { return priorityScore; }
+    public void setPriorityScore(Double priorityScore) { this.priorityScore = priorityScore; }
+
+    public PriorityLevel getPriorityLevel() { return priorityLevel; }
+    public void setPriorityLevel(PriorityLevel priorityLevel) { this.priorityLevel = priorityLevel; }
 
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }

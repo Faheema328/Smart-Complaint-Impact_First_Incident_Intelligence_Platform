@@ -2,15 +2,25 @@ package com.smartcomplaint.engine.dto.request;
 
 import com.smartcomplaint.engine.model.enums.IncidentStatus;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 
 public class UpdateStatusRequest {
 
     @NotNull(message = "New incident status is required")
     private IncidentStatus status;
 
+    @Size(max = 255, message = "Reason cannot exceed 255 characters")
     private String reason;
+
     private String resolutionSummary;
     private String rootCause;
+
+    @Size(max = 255, message = "Proof URL cannot exceed 255 characters")
+    @Pattern(
+        regexp = "^$|^(https?://|/api/v1/attachments/).+",
+        message = "Proof URL must be an HTTP(S) URL or internal attachment path"
+    )
     private String proofImageUrl;
 
     public UpdateStatusRequest() {}

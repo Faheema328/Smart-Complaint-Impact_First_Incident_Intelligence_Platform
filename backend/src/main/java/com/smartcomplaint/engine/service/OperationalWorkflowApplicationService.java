@@ -3,6 +3,7 @@ package com.smartcomplaint.engine.service;
 import com.smartcomplaint.engine.dto.request.AssignIncidentRequest;
 import com.smartcomplaint.engine.dto.request.UpdateStatusRequest;
 import com.smartcomplaint.engine.dto.response.*;
+import com.smartcomplaint.engine.engine.service.IncidentPriorityService;
 import com.smartcomplaint.engine.exception.InvalidRequestException;
 import com.smartcomplaint.engine.mapper.EntityMapper;
 import com.smartcomplaint.engine.model.entity.*;
@@ -29,6 +30,7 @@ public class OperationalWorkflowApplicationService {
     private final AuditLogRepository auditLogRepository;
     private final ReportRepository reportRepository;
     private final NotificationApplicationService notificationService;
+    private final IncidentPriorityService priorityService;
     private final CurrentUserService currentUserService;
     private final EntityMapper entityMapper;
 
@@ -41,6 +43,7 @@ public class OperationalWorkflowApplicationService {
             AuditLogRepository auditLogRepository,
             ReportRepository reportRepository,
             NotificationApplicationService notificationService,
+            IncidentPriorityService priorityService,
             CurrentUserService currentUserService,
             EntityMapper entityMapper) {
         this.incidentRepository = incidentRepository;
@@ -51,6 +54,7 @@ public class OperationalWorkflowApplicationService {
         this.auditLogRepository = auditLogRepository;
         this.reportRepository = reportRepository;
         this.notificationService = notificationService;
+        this.priorityService = priorityService;
         this.currentUserService = currentUserService;
         this.entityMapper = entityMapper;
     }
@@ -228,7 +232,7 @@ public class OperationalWorkflowApplicationService {
                 break;
             case CLOSED:
                 if (currentUser.getRole() != Role.ROLE_ADMIN) {
-                    throw new InvalidRequestException("Cannot modify status of a CLOSED incident without admin authority");
+                    throw new AccessDeniedException("Cannot modify status of a CLOSED incident without admin authority");
                 }
                 break;
         }
@@ -241,6 +245,11 @@ public class OperationalWorkflowApplicationService {
         }
 
         Incident savedIncident = incidentRepository.save(incident);
+
+        // Remove terminal incidents from the active priority Max-Heap so resolved/closed items do not linger until restart
+        if ((newStatus == IncidentStatus.RESOLVED || newStatus == IncidentStatus.CLOSED) && priorityService != null) {
+            priorityService.removeIncident(savedIncident.getId());
+        }
 
         // Save StatusHistory with safely bounded reason
         String rawReason = request.getReason();
@@ -371,9 +380,7 @@ public class OperationalWorkflowApplicationService {
             throw new AccessDeniedException("Citizens do not have an operational workload");
         }
 
-        List<Incident> assigned = incidentRepository.findAll().stream()
-            .filter(i -> i.getAssignedUser() != null && i.getAssignedUser().getId().equals(currentUser.getId()))
-            .collect(Collectors.toList());
+        List<Incident> assigned = incidentRepository.findByAssignedUserId(currentUser.getId());
 
         int myAssignedCount = assigned.size();
         int criticalHigh = (int) assigned.stream()

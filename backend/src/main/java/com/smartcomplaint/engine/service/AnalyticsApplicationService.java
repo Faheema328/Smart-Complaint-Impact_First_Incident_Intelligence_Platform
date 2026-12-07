@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -49,39 +50,19 @@ public class AnalyticsApplicationService {
 
     @Transactional(readOnly = true)
     public AnalyticsOverviewResponse getOverview() {
-        List<Incident> incidents = incidentRepository.findAll();
-        List<Report> reports = reportRepository.findAll();
+        long totalIncidents = incidentRepository.count();
+        long resolvedIncidents = incidentRepository.countByCurrentStatus(IncidentStatus.RESOLVED);
+        long closedIncidents = incidentRepository.countByCurrentStatus(IncidentStatus.CLOSED);
+        long activeIncidents = Math.max(0L, totalIncidents - resolvedIncidents - closedIncidents);
 
-        long totalIncidents = incidents.size();
-        long activeIncidents = incidents.stream()
-            .filter(i -> i.getCurrentStatus() != IncidentStatus.RESOLVED && i.getCurrentStatus() != IncidentStatus.CLOSED)
-            .count();
-        long resolvedIncidents = incidents.stream()
-            .filter(i -> i.getCurrentStatus() == IncidentStatus.RESOLVED)
-            .count();
-        long closedIncidents = incidents.stream()
-            .filter(i -> i.getCurrentStatus() == IncidentStatus.CLOSED)
-            .count();
+        long criticalIncidents = incidentRepository.countByPriorityLevel(PriorityLevel.CRITICAL);
+        long highPriorityIncidents = incidentRepository.countByPriorityLevel(PriorityLevel.HIGH);
+        long safetyIncidents = reportRepository.countDistinctSafetyIncidents();
 
-        long criticalIncidents = incidents.stream()
-            .filter(i -> i.getPriorityLevel() == PriorityLevel.CRITICAL)
-            .count();
-        long highPriorityIncidents = incidents.stream()
-            .filter(i -> i.getPriorityLevel() == PriorityLevel.HIGH)
-            .count();
-
-        long safetyIncidents = reports.stream()
-            .filter(Report::isSafetyHazard)
-            .map(Report::getIncident)
-            .filter(Objects::nonNull)
-            .map(Incident::getId)
-            .distinct()
-            .count();
-
-        long totalReports = reports.size();
+        long totalReports = reportRepository.count();
         long duplicateReports = Math.max(0, totalReports - totalIncidents);
         double avgReports = totalIncidents > 0 ? (double) totalReports / totalIncidents : 0.0;
-        long totalAffected = incidents.stream().mapToLong(Incident::getTotalAffectedPopulation).sum();
+        long totalAffected = incidentRepository.sumTotalAffectedPopulation();
 
         return new AnalyticsOverviewResponse(
             totalIncidents, activeIncidents, resolvedIncidents, closedIncidents,
@@ -92,34 +73,44 @@ public class AnalyticsApplicationService {
 
     @Transactional(readOnly = true)
     public PriorityDistributionResponse getPriorityDistribution() {
-        List<Incident> incidents = incidentRepository.findAll();
+        long critical = incidentRepository.countByPriorityLevel(PriorityLevel.CRITICAL);
+        long high = incidentRepository.countByPriorityLevel(PriorityLevel.HIGH);
+        long medium = incidentRepository.countByPriorityLevel(PriorityLevel.MEDIUM);
+        long low = incidentRepository.countByPriorityLevel(PriorityLevel.LOW);
 
-        long critical = incidents.stream().filter(i -> i.getPriorityLevel() == PriorityLevel.CRITICAL).count();
-        long high = incidents.stream().filter(i -> i.getPriorityLevel() == PriorityLevel.HIGH).count();
-        long medium = incidents.stream().filter(i -> i.getPriorityLevel() == PriorityLevel.MEDIUM).count();
-        long low = incidents.stream().filter(i -> i.getPriorityLevel() == PriorityLevel.LOW).count();
-
-        DoubleSummaryStatistics stats = incidents.stream()
-            .mapToDouble(Incident::getCurrentPriorityScore)
-            .summaryStatistics();
-
-        double avgScore = incidents.isEmpty() ? 0.0 : stats.getAverage();
-        double maxScore = incidents.isEmpty() ? 0.0 : stats.getMax();
-        double minScore = incidents.isEmpty() ? 0.0 : stats.getMin();
+        List<Object[]> rows = incidentRepository.fetchPriorityScoreSummary();
+        long count = 0L;
+        double avgScore = 0.0;
+        double maxScore = 0.0;
+        double minScore = 0.0;
+        if (!rows.isEmpty() && rows.get(0) != null) {
+            Object[] row = rows.get(0);
+            count = toLong(row[0]);
+            if (count > 0) {
+                avgScore = toDouble(row[1]);
+                maxScore = toDouble(row[2]);
+                minScore = toDouble(row[3]);
+            }
+        }
 
         return new PriorityDistributionResponse(critical, high, medium, low, avgScore, maxScore, minScore);
     }
 
     @Transactional(readOnly = true)
     public StatusDistributionResponse getStatusDistribution() {
-        List<Incident> incidents = incidentRepository.findAll();
+        Map<IncidentStatus, Long> counts = new EnumMap<>(IncidentStatus.class);
+        for (Object[] row : incidentRepository.countGroupedByStatus()) {
+            if (row[0] instanceof IncidentStatus status) {
+                counts.put(status, toLong(row[1]));
+            }
+        }
 
-        long reported = incidents.stream().filter(i -> i.getCurrentStatus() == IncidentStatus.REPORTED).count();
-        long triaged = incidents.stream().filter(i -> i.getCurrentStatus() == IncidentStatus.TRIAGED).count();
-        long assigned = incidents.stream().filter(i -> i.getCurrentStatus() == IncidentStatus.ASSIGNED).count();
-        long inProgress = incidents.stream().filter(i -> i.getCurrentStatus() == IncidentStatus.IN_PROGRESS).count();
-        long resolved = incidents.stream().filter(i -> i.getCurrentStatus() == IncidentStatus.RESOLVED).count();
-        long closed = incidents.stream().filter(i -> i.getCurrentStatus() == IncidentStatus.CLOSED).count();
+        long reported = counts.getOrDefault(IncidentStatus.REPORTED, 0L);
+        long triaged = counts.getOrDefault(IncidentStatus.TRIAGED, 0L);
+        long assigned = counts.getOrDefault(IncidentStatus.ASSIGNED, 0L);
+        long inProgress = counts.getOrDefault(IncidentStatus.IN_PROGRESS, 0L);
+        long resolved = counts.getOrDefault(IncidentStatus.RESOLVED, 0L);
+        long closed = counts.getOrDefault(IncidentStatus.CLOSED, 0L);
 
         return new StatusDistributionResponse(reported, triaged, assigned, inProgress, resolved, closed);
     }
@@ -127,27 +118,33 @@ public class AnalyticsApplicationService {
     @Transactional(readOnly = true)
     public List<CategoryAnalyticsResponse> getCategoryAnalytics() {
         List<Category> categories = categoryRepository.findAll();
-        List<Incident> allIncidents = incidentRepository.findAll();
-        List<Report> allReports = reportRepository.findAll();
+
+        Map<UUID, Object[]> incidentMetricsByCategory = new HashMap<>();
+        for (Object[] row : incidentRepository.aggregateCategoryMetrics()) {
+            if (row[0] instanceof UUID categoryId) {
+                incidentMetricsByCategory.put(categoryId, row);
+            }
+        }
+
+        Map<UUID, Long> reportCountsByCategory = new HashMap<>();
+        for (Object[] row : reportRepository.countReportsGroupedByCategory()) {
+            if (row[0] instanceof UUID categoryId) {
+                reportCountsByCategory.put(categoryId, toLong(row[1]));
+            }
+        }
 
         List<CategoryAnalyticsResponse> result = new ArrayList<>();
-
         for (Category cat : categories) {
-            List<Incident> catIncidents = allIncidents.stream()
-                .filter(i -> i.getCategory() != null && i.getCategory().getId().equals(cat.getId()))
-                .collect(Collectors.toList());
-
-            long reportCount = allReports.stream()
-                .filter(r -> r.getCategory() != null && r.getCategory().getId().equals(cat.getId()))
-                .count();
-
-            long affectedPop = catIncidents.stream().mapToLong(Incident::getTotalAffectedPopulation).sum();
-            long critical = catIncidents.stream().filter(i -> i.getPriorityLevel() == PriorityLevel.CRITICAL).count();
-            long high = catIncidents.stream().filter(i -> i.getPriorityLevel() == PriorityLevel.HIGH).count();
+            Object[] metrics = incidentMetricsByCategory.get(cat.getId());
+            long incidentCount = metrics != null ? toLong(metrics[1]) : 0L;
+            long affectedPop = metrics != null ? toLong(metrics[2]) : 0L;
+            long critical = metrics != null ? toLong(metrics[3]) : 0L;
+            long high = metrics != null ? toLong(metrics[4]) : 0L;
+            long reportCount = reportCountsByCategory.getOrDefault(cat.getId(), 0L);
 
             result.add(new CategoryAnalyticsResponse(
                 cat.getId(), cat.getCode(), cat.getName(),
-                catIncidents.size(), reportCount, affectedPop, critical, high
+                incidentCount, reportCount, affectedPop, critical, high
             ));
         }
 
@@ -160,28 +157,25 @@ public class AnalyticsApplicationService {
     @Transactional(readOnly = true)
     public List<LocationAnalyticsResponse> getLocationAnalytics() {
         List<Location> locations = locationRepository.findAll();
-        List<Incident> allIncidents = incidentRepository.findAll();
+
+        Map<UUID, Object[]> incidentMetricsByLocation = new HashMap<>();
+        for (Object[] row : incidentRepository.aggregateLocationMetrics()) {
+            if (row[0] instanceof UUID locationId) {
+                incidentMetricsByLocation.put(locationId, row);
+            }
+        }
 
         List<LocationAnalyticsResponse> result = new ArrayList<>();
-
         for (Location loc : locations) {
-            List<Incident> locIncidents = allIncidents.stream()
-                .filter(i -> i.getLocation() != null && i.getLocation().getId().equals(loc.getId()))
-                .collect(Collectors.toList());
-
-            long activeCount = locIncidents.stream()
-                .filter(i -> i.getCurrentStatus() != IncidentStatus.RESOLVED && i.getCurrentStatus() != IncidentStatus.CLOSED)
-                .count();
-
-            long criticalCount = locIncidents.stream()
-                .filter(i -> i.getPriorityLevel() == PriorityLevel.CRITICAL)
-                .count();
-
-            long totalAffected = locIncidents.stream().mapToLong(Incident::getTotalAffectedPopulation).sum();
+            Object[] metrics = incidentMetricsByLocation.get(loc.getId());
+            long incidentCount = metrics != null ? toLong(metrics[1]) : 0L;
+            long activeCount = metrics != null ? toLong(metrics[2]) : 0L;
+            long criticalCount = metrics != null ? toLong(metrics[3]) : 0L;
+            long totalAffected = metrics != null ? toLong(metrics[4]) : 0L;
 
             result.add(new LocationAnalyticsResponse(
                 loc.getId(), loc.getCode(), loc.getName(), loc.getBuilding(),
-                locIncidents.size(), activeCount, criticalCount, totalAffected
+                incidentCount, activeCount, criticalCount, totalAffected
             ));
         }
 
@@ -193,18 +187,13 @@ public class AnalyticsApplicationService {
 
     @Transactional(readOnly = true)
     public ResolutionAnalyticsResponse getResolutionAnalytics() {
-        List<ResolutionRecord> records = resolutionRecordRepository.findAll();
-        List<Incident> incidents = incidentRepository.findAll();
-
-        long resolvedCount = incidents.stream().filter(i -> i.getCurrentStatus() == IncidentStatus.RESOLVED).count();
-        long closedCount = incidents.stream().filter(i -> i.getCurrentStatus() == IncidentStatus.CLOSED).count();
+        long resolvedCount = incidentRepository.countByCurrentStatus(IncidentStatus.RESOLVED);
+        long closedCount = incidentRepository.countByCurrentStatus(IncidentStatus.CLOSED);
 
         List<Double> resolutionDurationsSeconds = new ArrayList<>();
-
-        for (ResolutionRecord record : records) {
-            Incident incident = record.getIncident();
-            if (incident != null && incident.getFirstReportedAt() != null && record.getResolvedAt() != null) {
-                double seconds = Duration.between(incident.getFirstReportedAt(), record.getResolvedAt()).toSeconds();
+        for (Object[] pair : resolutionRecordRepository.findResolutionTimingPairs()) {
+            if (pair[0] instanceof Instant firstReportedAt && pair[1] instanceof Instant resolvedAt) {
+                double seconds = Duration.between(firstReportedAt, resolvedAt).toSeconds();
                 if (seconds >= 0) {
                     resolutionDurationsSeconds.add(seconds);
                 }
@@ -222,18 +211,14 @@ public class AnalyticsApplicationService {
 
     @Transactional(readOnly = true)
     public List<OperatorAnalyticsResponse> getOperatorAnalytics() {
-        List<User> operators = userRepository.findAll().stream()
-            .filter(u -> u.getRole() == Role.ROLE_OPERATOR && u.isActive())
-            .collect(Collectors.toList());
-
-        List<Incident> allIncidents = incidentRepository.findAll();
+        List<User> operators = userRepository.findByRoleAndIsActiveTrue(Role.ROLE_OPERATOR);
+        Map<UUID, List<Incident>> incidentsByOperator = incidentRepository.findByAssignedUserIsNotNull().stream()
+            .filter(i -> i.getAssignedUser() != null)
+            .collect(Collectors.groupingBy(i -> i.getAssignedUser().getId()));
 
         List<OperatorAnalyticsResponse> result = new ArrayList<>();
-
         for (User op : operators) {
-            List<Incident> assigned = allIncidents.stream()
-                .filter(i -> i.getAssignedUser() != null && i.getAssignedUser().getId().equals(op.getId()))
-                .collect(Collectors.toList());
+            List<Incident> assigned = incidentsByOperator.getOrDefault(op.getId(), List.of());
 
             long assignedCount = assigned.size();
             long inProgress = assigned.stream().filter(i -> i.getCurrentStatus() == IncidentStatus.IN_PROGRESS).count();
@@ -251,36 +236,43 @@ public class AnalyticsApplicationService {
 
     @Transactional(readOnly = true)
     public SafetyAnalyticsResponse getSafetyAnalytics() {
-        List<Report> safetyReports = reportRepository.findAll().stream()
-            .filter(Report::isSafetyHazard)
-            .collect(Collectors.toList());
+        List<Object[]> metrics = reportRepository.findDistinctSafetyHazardIncidentMetrics();
 
-        Set<Incident> safetyIncidents = safetyReports.stream()
-            .map(Report::getIncident)
-            .filter(Objects::nonNull)
-            .collect(Collectors.toSet());
+        long safetyIncidentCount = 0L;
+        long activeSafetyIncidentCount = 0L;
+        long criticalSafetyCount = 0L;
+        long safetyAffectedPop = 0L;
 
-        long safetyIncidentCount = safetyIncidents.size();
-        long activeSafetyIncidentCount = safetyIncidents.stream()
-            .filter(i -> i.getCurrentStatus() != IncidentStatus.RESOLVED && i.getCurrentStatus() != IncidentStatus.CLOSED)
-            .count();
-        long criticalSafetyCount = safetyIncidents.stream()
-            .filter(i -> i.getPriorityLevel() == PriorityLevel.CRITICAL)
-            .count();
-        long safetyAffectedPop = safetyIncidents.stream().mapToLong(Incident::getTotalAffectedPopulation).sum();
+        for (Object[] row : metrics) {
+            safetyIncidentCount++;
+            IncidentStatus status = row[1] instanceof IncidentStatus s ? s : null;
+            PriorityLevel level = row[2] instanceof PriorityLevel p ? p : null;
+            if (status != IncidentStatus.RESOLVED && status != IncidentStatus.CLOSED) {
+                activeSafetyIncidentCount++;
+            }
+            if (level == PriorityLevel.CRITICAL) {
+                criticalSafetyCount++;
+            }
+            safetyAffectedPop += toLong(row[3]);
+        }
 
         return new SafetyAnalyticsResponse(safetyIncidentCount, activeSafetyIncidentCount, criticalSafetyCount, safetyAffectedPop);
     }
 
     @Transactional(readOnly = true)
     public ClusteringAnalyticsResponse getClusteringAnalytics() {
-        List<ClusteringDecision> decisions = clusteringDecisionRepository.findAll();
-        List<Report> reports = reportRepository.findAll();
+        long totalReports = reportRepository.count();
 
-        long totalReports = reports.size();
-        long merged = decisions.stream().filter(d -> d.getDecision() == ClusterDecisionType.MERGE).count();
-        long possible = decisions.stream().filter(d -> d.getDecision() == ClusterDecisionType.POSSIBLE_MATCH).count();
-        long newInc = decisions.stream().filter(d -> d.getDecision() == ClusterDecisionType.CREATE_NEW).count();
+        Map<ClusterDecisionType, Long> decisionCounts = new EnumMap<>(ClusterDecisionType.class);
+        for (Object[] row : clusteringDecisionRepository.countGroupedByDecision()) {
+            if (row[0] instanceof ClusterDecisionType decision) {
+                decisionCounts.put(decision, toLong(row[1]));
+            }
+        }
+
+        long merged = decisionCounts.getOrDefault(ClusterDecisionType.MERGE, 0L);
+        long possible = decisionCounts.getOrDefault(ClusterDecisionType.POSSIBLE_MATCH, 0L);
+        long newInc = decisionCounts.getOrDefault(ClusterDecisionType.CREATE_NEW, 0L);
 
         double mergeRate = totalReports > 0 ? (double) merged / totalReports : 0.0;
         double possibleMatchRate = totalReports > 0 ? (double) possible / totalReports : 0.0;
@@ -290,30 +282,24 @@ public class AnalyticsApplicationService {
 
     @Transactional(readOnly = true)
     public TrendAnalyticsResponse getTrendAnalytics() {
-        List<Report> reports = reportRepository.findAll();
-        List<Incident> incidents = incidentRepository.findAll();
-
         DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault());
-
         Map<String, TrendAnalyticsResponse.DailyTrendPoint> dailyMap = new TreeMap<>();
 
-        for (Report r : reports) {
-            if (r.getCreatedAt() != null) {
-                String date = formatter.format(r.getCreatedAt());
-                dailyMap.computeIfAbsent(date, d -> new TrendAnalyticsResponse.DailyTrendPoint(d, 0, 0, 0, 0));
-                dailyMap.get(date).setReportCount(dailyMap.get(date).getReportCount() + 1);
-            }
+        for (Instant createdAt : reportRepository.findAllCreatedAt()) {
+            String date = formatter.format(createdAt);
+            dailyMap.computeIfAbsent(date, d -> new TrendAnalyticsResponse.DailyTrendPoint(d, 0, 0, 0, 0));
+            dailyMap.get(date).setReportCount(dailyMap.get(date).getReportCount() + 1);
         }
 
-        for (Incident i : incidents) {
-            if (i.getFirstReportedAt() != null) {
-                String date = formatter.format(i.getFirstReportedAt());
+        for (Object[] row : incidentRepository.findIncidentTrendFields()) {
+            if (row[0] instanceof Instant firstReportedAt) {
+                String date = formatter.format(firstReportedAt);
                 dailyMap.computeIfAbsent(date, d -> new TrendAnalyticsResponse.DailyTrendPoint(d, 0, 0, 0, 0));
                 dailyMap.get(date).setIncidentCount(dailyMap.get(date).getIncidentCount() + 1);
-                if (i.getPriorityLevel() == PriorityLevel.CRITICAL) {
+                if (row[1] == PriorityLevel.CRITICAL) {
                     dailyMap.get(date).setCriticalCount(dailyMap.get(date).getCriticalCount() + 1);
                 }
-                if (i.getCurrentStatus() == IncidentStatus.RESOLVED || i.getCurrentStatus() == IncidentStatus.CLOSED) {
+                if (row[2] == IncidentStatus.RESOLVED || row[2] == IncidentStatus.CLOSED) {
                     dailyMap.get(date).setResolvedCount(dailyMap.get(date).getResolvedCount() + 1);
                 }
             }
@@ -323,5 +309,13 @@ public class AnalyticsApplicationService {
         String timeframe = hasSufficientHistoricalData ? "MULTI_DAY" : "SINGLE_DAY";
 
         return new TrendAnalyticsResponse(timeframe, hasSufficientHistoricalData, new ArrayList<>(dailyMap.values()));
+    }
+
+    private long toLong(Object value) {
+        return value instanceof Number n ? n.longValue() : 0L;
+    }
+
+    private double toDouble(Object value) {
+        return value instanceof Number n ? n.doubleValue() : 0.0;
     }
 }

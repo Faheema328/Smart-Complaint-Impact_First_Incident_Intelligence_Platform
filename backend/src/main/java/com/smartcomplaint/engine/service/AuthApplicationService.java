@@ -45,10 +45,15 @@ public class AuthApplicationService {
             throw new InvalidRequestException("A user with this email address already exists");
         }
 
+        String normalizedFullName = request.getFullName() != null ? request.getFullName().trim() : "";
+        if (normalizedFullName.length() < 2 || normalizedFullName.length() > 100) {
+            throw new InvalidRequestException("Full name must be between 2 and 100 characters");
+        }
+
         User user = new User();
         user.setEmail(normalizedEmail);
         user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
-        user.setFullName(request.getFullName() != null ? request.getFullName().trim() : "");
+        user.setFullName(normalizedFullName);
         // Crucial security rule: Force ROLE_USER. Public registration CANNOT self-assign ADMIN or OPERATOR.
         user.setRole(Role.ROLE_USER);
         user.setActive(true);

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { IncidentSummaryResponse, CategoryResponse, LocationResponse, ImpactRippleResponse } from '../types';
+import { IncidentSummaryResponse, CitizenTrackedReport, CategoryResponse, LocationResponse, ImpactRippleResponse } from '../types';
 import { reportApi, incidentApi, referenceApi, notificationApi, parseApiError } from '../api/client';
 
 import { LoadingSkeleton } from '../components/common/LoadingSkeleton';
@@ -17,13 +17,13 @@ import { formatIncidentId } from '../utils/formatters';
 export const CitizenReportView: React.FC = () => {
   const { user } = useAuth();
   // 
-  const [incidents, setIncidents] = useState<IncidentSummaryResponse[]>([]);
+  const [incidents, setIncidents] = useState<CitizenTrackedReport[]>([]);
   const [categories, setCategories] = useState<CategoryResponse[]>([]);
   const [locations, setLocations] = useState<LocationResponse[]>([]);
   
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [selectedIncident, setSelectedIncident] = useState<IncidentSummaryResponse | null>(null);
+  const [selectedIncident, setSelectedIncident] = useState<CitizenTrackedReport | IncidentSummaryResponse | null>(null);
   const [latestRipple, setLatestRipple] = useState<ImpactRippleResponse | null>(null);
   const [showNotifications, setShowNotifications] = useState<boolean>(false);
   const [unreadCount, setUnreadCount] = useState<number>(0);
@@ -102,6 +102,10 @@ export const CitizenReportView: React.FC = () => {
   useEffect(() => {
     loadReferenceData(); // independent
     loadData();          // independent
+    const pollInterval = setInterval(() => {
+      notificationApi.getUnreadCount().then(setUnreadCount).catch(() => {});
+    }, 60000);
+    return () => clearInterval(pollInterval);
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -169,10 +173,14 @@ export const CitizenReportView: React.FC = () => {
   };
 
   const filteredIncidents = incidents.filter(inc => {
+    const query = searchTerm.toLowerCase();
+    const formattedRef = formatIncidentId(inc).toLowerCase();
     const matchesSearch = searchTerm === '' ||
-      inc.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      String(inc.id).toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (inc.locationName && inc.locationName.toLowerCase().includes(searchTerm.toLowerCase()));
+      inc.title.toLowerCase().includes(query) ||
+      String(inc.id).toLowerCase().includes(query) ||
+      formattedRef.includes(query) ||
+      (inc.displayId && inc.displayId.toLowerCase().includes(query)) ||
+      (inc.locationName && inc.locationName.toLowerCase().includes(query));
     
     const matchesCategory = categoryFilter === 'ALL' || inc.categoryName === categoryFilter;
     const matchesLocation = locationFilter === 'ALL' || inc.locationName === locationFilter;
@@ -575,7 +583,7 @@ export const CitizenReportView: React.FC = () => {
 
                         return (
                           <tr
-                            key={inc.id}
+                            key={inc.reportId || inc.id}
                             className="ops-table-row incident-table-row"
                             onClick={() => setSelectedIncident(inc)}
                             tabIndex={0}
@@ -617,7 +625,11 @@ export const CitizenReportView: React.FC = () => {
                               </div>
                             </td>
                             <td>
-                              <PriorityBadge level={inc.priorityLevel} score={inc.priorityScore} />
+                              <PriorityBadge
+                                level={inc.priorityLevel}
+                                score={inc.priorityScore}
+                                pending={inc.hasLinkedIncident === false || inc.priorityLevel === null}
+                              />
                             </td>
                             <td>
                               <StatusBadge status={inc.currentStatus} />
@@ -1128,7 +1140,7 @@ export const CitizenReportView: React.FC = () => {
           notificationApi.getUnreadCount().then(setUnreadCount).catch(() => {});
         }}
         onSelectIncident={(incidentId) => {
-          const found = incidents.find(i => String(i.id) === String(incidentId));
+          const found = incidents.find(i => String(i.incidentId ?? i.id) === String(incidentId));
           if (found) {
             setSelectedIncident(found);
           } else {

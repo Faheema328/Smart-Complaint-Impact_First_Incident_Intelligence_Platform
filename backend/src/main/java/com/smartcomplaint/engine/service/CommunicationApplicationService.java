@@ -68,6 +68,12 @@ public class CommunicationApplicationService {
         IncidentAttachment attachment = null;
         if (request.getAttachmentId() != null) {
             attachment = storageService.getAttachmentEntity(request.getAttachmentId());
+            if (attachment == null) {
+                throw new InvalidRequestException("Attachment not found with ID: " + request.getAttachmentId());
+            }
+            if (attachment.getIncident() == null || !incidentId.equals(attachment.getIncident().getId())) {
+                throw new AccessDeniedException("Attachment does not belong to the target incident");
+            }
         }
 
         // Role-based logic

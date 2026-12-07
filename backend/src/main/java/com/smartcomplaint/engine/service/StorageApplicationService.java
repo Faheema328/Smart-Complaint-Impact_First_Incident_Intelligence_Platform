@@ -24,8 +24,10 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Paths;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -41,6 +43,16 @@ public class StorageApplicationService {
     private static final Set<String> ALLOWED_CONTENT_TYPES = Set.of(
         "image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "text/plain"
     );
+    private static final Map<String, String> CANONICAL_CONTENT_TYPES = Map.of(
+        ".jpg", "image/jpeg",
+        ".jpeg", "image/jpeg",
+        ".png", "image/png",
+        ".webp", "image/webp",
+        ".gif", "image/gif",
+        ".pdf", "application/pdf",
+        ".txt", "text/plain"
+    );
+    private static final byte[] PNG_MAGIC = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
 
     private final EvidenceStorageProvider storageProvider;
     private final IncidentAttachmentRepository attachmentRepository;
@@ -115,10 +127,11 @@ public class StorageApplicationService {
             }
         }
 
+        // Validate actual file signature (magic bytes) against declared extension and enforce canonical MIME type
+        validateMagicBytes(ext, file);
+
         // Generate collision-proof file name for backend storage
-        String resolvedContentType = (contentType != null && !contentType.isBlank())
-            ? contentType
-            : "application/octet-stream";
+        String resolvedContentType = CANONICAL_CONTENT_TYPES.getOrDefault(ext, "application/octet-stream");
         String storedFilename = UUID.randomUUID().toString() + ext;
         String storagePath;
         try (InputStream inputStream = file.getInputStream()) {
@@ -170,6 +183,68 @@ public class StorageApplicationService {
                     }
                 }
             });
+        }
+    }
+
+    private void validateMagicBytes(String ext, MultipartFile file) {
+        try (InputStream is = file.getInputStream()) {
+            switch (ext) {
+                case ".png" -> {
+                    byte[] header = is.readNBytes(PNG_MAGIC.length);
+                    if (header.length < PNG_MAGIC.length) {
+                        throw new InvalidRequestException("File content does not match declared .png format");
+                    }
+                    for (int i = 0; i < PNG_MAGIC.length; i++) {
+                        if (header[i] != PNG_MAGIC[i]) {
+                            throw new InvalidRequestException("File content does not match declared .png format");
+                        }
+                    }
+                }
+                case ".jpg", ".jpeg" -> {
+                    byte[] header = is.readNBytes(3);
+                    if (header.length < 3
+                            || header[0] != (byte) 0xFF
+                            || header[1] != (byte) 0xD8
+                            || header[2] != (byte) 0xFF) {
+                        throw new InvalidRequestException("File content does not match declared " + ext + " format");
+                    }
+                }
+                case ".gif" -> {
+                    byte[] header = is.readNBytes(6);
+                    String sig = new String(header, StandardCharsets.US_ASCII);
+                    if (!"GIF87a".equals(sig) && !"GIF89a".equals(sig)) {
+                        throw new InvalidRequestException("File content does not match declared .gif format");
+                    }
+                }
+                case ".webp" -> {
+                    byte[] header = is.readNBytes(12);
+                    if (header.length < 12
+                            || !"RIFF".equals(new String(header, 0, 4, StandardCharsets.US_ASCII))
+                            || !"WEBP".equals(new String(header, 8, 4, StandardCharsets.US_ASCII))) {
+                        throw new InvalidRequestException("File content does not match declared .webp format");
+                    }
+                }
+                case ".pdf" -> {
+                    byte[] header = is.readNBytes(5);
+                    if (!"%PDF-".equals(new String(header, StandardCharsets.US_ASCII))) {
+                        throw new InvalidRequestException("File content does not match declared .pdf format");
+                    }
+                }
+                case ".txt" -> {
+                    byte[] buffer = new byte[8192];
+                    int read;
+                    while ((read = is.read(buffer)) != -1) {
+                        for (int i = 0; i < read; i++) {
+                            if (buffer[i] == 0x00) {
+                                throw new InvalidRequestException("Binary content is not permitted inside .txt files");
+                            }
+                        }
+                    }
+                }
+                default -> throw new InvalidRequestException("Unsupported file extension: " + ext);
+            }
+        } catch (IOException ex) {
+            throw new InvalidRequestException("Unable to inspect uploaded file content: " + ex.getMessage());
         }
     }
 

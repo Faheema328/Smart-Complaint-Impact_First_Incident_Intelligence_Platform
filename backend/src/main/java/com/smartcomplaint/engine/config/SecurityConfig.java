@@ -1,5 +1,7 @@
 package com.smartcomplaint.engine.config;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartcomplaint.engine.security.AuthRateLimitFilter;
 import com.smartcomplaint.engine.security.CustomAccessDeniedHandler;
 import com.smartcomplaint.engine.security.CustomAuthenticationEntryPoint;
 import com.smartcomplaint.engine.security.JwtAuthenticationFilter;
@@ -39,20 +41,26 @@ public class SecurityConfig {
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final CustomAuthenticationEntryPoint authenticationEntryPoint;
     private final CustomAccessDeniedHandler accessDeniedHandler;
+    private final ObjectMapper objectMapper;
     private final String corsAllowedOrigins;
     private final Environment environment;
+    private final int configuredAuthRateLimit;
 
     public SecurityConfig(
             JwtAuthenticationFilter jwtAuthenticationFilter,
             CustomAuthenticationEntryPoint authenticationEntryPoint,
             CustomAccessDeniedHandler accessDeniedHandler,
+            ObjectMapper objectMapper,
             @Value("${cors.allowed-origins:}") String corsAllowedOrigins,
-            Environment environment) {
+            Environment environment,
+            @Value("${app.auth.rate-limit-per-minute:-1}") int configuredAuthRateLimit) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
         this.authenticationEntryPoint = authenticationEntryPoint;
         this.accessDeniedHandler = accessDeniedHandler;
+        this.objectMapper = objectMapper;
         this.corsAllowedOrigins = corsAllowedOrigins;
         this.environment = environment;
+        this.configuredAuthRateLimit = configuredAuthRateLimit;
     }
 
     @Bean
@@ -112,6 +120,15 @@ public class SecurityConfig {
 
                 // Any other request must be authenticated
                 .anyRequest().authenticated()
+            )
+            .addFilterBefore(
+                new AuthRateLimitFilter(
+                    objectMapper,
+                    configuredAuthRateLimit >= 0
+                        ? configuredAuthRateLimit
+                        : (environment.matchesProfiles("prod") ? 30 : 300)
+                ),
+                UsernamePasswordAuthenticationFilter.class
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 

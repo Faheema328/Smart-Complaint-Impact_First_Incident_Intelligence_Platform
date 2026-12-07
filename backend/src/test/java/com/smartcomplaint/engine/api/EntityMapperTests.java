@@ -61,6 +61,11 @@ class EntityMapperTests {
         assertThat(response.getCategory().getCode()).isEqualTo("ELEC");
         assertThat(response.getLocation().getCode()).isEqualTo("HOSTEL_B");
         assertThat(response.getReporter().getEmail()).isEqualTo("bob@campus.edu");
+        assertThat(response.getIncidentId()).isNull();
+        assertThat(response.getIncidentDisplayId()).isNull();
+        assertThat(response.getIncidentStatus()).isNull();
+        assertThat(response.getPriorityScore()).isNull();
+        assertThat(response.getPriorityLevel()).isNull();
     }
 
     @Test
@@ -114,6 +119,9 @@ class EntityMapperTests {
         Incident incident = new Incident("Exposed Wire", "Hazardous live wire", category, location);
         incident.setId(UUID.randomUUID());
         incident.setDisplayId("INC-001");
+        incident.setCurrentStatus(IncidentStatus.IN_PROGRESS);
+        incident.setCurrentPriorityScore(79.5);
+        incident.setPriorityLevel(PriorityLevel.HIGH);
 
         // 1. IncidentSummaryResponse
         IncidentSummaryResponse summary = mapper.toIncidentSummaryResponse(incident);
@@ -124,12 +132,17 @@ class EntityMapperTests {
         User reporter = new User("citizen@campus.edu", "pass", "Citizen User", Role.ROLE_USER);
         Report report = new Report(reporter, "Live Wire Report", "Exposed wire spotted", category, location, 8, 5, 10, true);
         report.setId(UUID.randomUUID());
+        report.setStatus(ReportStatus.LINKED);
         report.setIncident(incident);
 
         ReportResponse reportResponse = mapper.toReportResponse(report);
         assertThat(reportResponse).isNotNull();
+        assertThat(reportResponse.getStatus()).isEqualTo(ReportStatus.LINKED);
         assertThat(reportResponse.getIncidentId()).isEqualTo(incident.getId());
         assertThat(reportResponse.getIncidentDisplayId()).isEqualTo("INC-001");
+        assertThat(reportResponse.getIncidentStatus()).isEqualTo(IncidentStatus.IN_PROGRESS);
+        assertThat(reportResponse.getPriorityScore()).isEqualTo(79.5);
+        assertThat(reportResponse.getPriorityLevel()).isEqualTo(PriorityLevel.HIGH);
 
         // 3. HeapQueueNodeResponse
         com.smartcomplaint.engine.engine.heap.HeapSnapshot.HeapNodeView nodeView =

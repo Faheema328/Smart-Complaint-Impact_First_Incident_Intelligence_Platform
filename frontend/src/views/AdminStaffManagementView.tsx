@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { staffApi, parseApiError } from '../api/client';
 import { StaffUserResponse } from '../types';
+import { useAuth } from '../context/AuthContext';
 import { LoadingSkeleton } from '../components/common/LoadingSkeleton';
 import { StateBanner } from '../components/common/StateBanner';
 import { CreateStaffModal } from '../components/admin/CreateStaffModal';
@@ -14,13 +15,17 @@ import {
   CheckCircle2,
   XCircle,
   ShieldAlert,
-  User
+  User,
+  Power
 } from 'lucide-react';
 
 export const AdminStaffManagementView: React.FC = () => {
+  const { user: currentUser } = useAuth();
   const [staffList, setStaffList] = useState<StaffUserResponse[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [updatingStaffId, setUpdatingStaffId] = useState<string | number | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
 
   const fetchStaff = async () => {
@@ -34,6 +39,28 @@ export const AdminStaffManagementView: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleToggleStaffStatus = async (member: StaffUserResponse) => {
+    if (updatingStaffId !== null) return;
+    setActionError(null);
+    setUpdatingStaffId(member.id);
+    try {
+      const updated = await staffApi.updateStaffStatus(member.id, !member.isActive);
+      setStaffList((prev) =>
+        prev.map((item) => (String(item.id) === String(member.id) ? updated : item))
+      );
+    } catch (err) {
+      setActionError(parseApiError(err));
+    } finally {
+      setUpdatingStaffId(null);
+    }
+  };
+
+  const isCurrentSessionUser = (member: StaffUserResponse): boolean => {
+    if (!currentUser) return false;
+    if (currentUser.id != null && String(member.id) === String(currentUser.id)) return true;
+    return Boolean(currentUser.email && member.email && currentUser.email.toLowerCase() === member.email.toLowerCase());
   };
 
   useEffect(() => {
@@ -234,6 +261,14 @@ export const AdminStaffManagementView: React.FC = () => {
         />
       )}
 
+      {actionError && (
+        <StateBanner
+          type="error"
+          title="Status Update Blocked"
+          message={actionError}
+        />
+      )}
+
       {/* Staff Roster Table Card */}
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
         {/* Table Toolbar Header */}
@@ -344,6 +379,9 @@ export const AdminStaffManagementView: React.FC = () => {
                   </th>
                   <th className="ops-subtable-th" style={{ width: '120px' }}>
                     STATUS
+                  </th>
+                  <th className="ops-subtable-th" style={{ width: '140px', textAlign: 'right' }}>
+                    ACTIONS
                   </th>
                 </tr>
               </thead>
@@ -472,6 +510,41 @@ export const AdminStaffManagementView: React.FC = () => {
                           <XCircle size={11} /> INACTIVE
                         </span>
                       )}
+                    </td>
+
+                    {/* Activation Toggle Action Column */}
+                    <td style={{ padding: '0.7rem 1rem', width: '140px', textAlign: 'right' }}>
+                      {(() => {
+                        const selfAccount = isCurrentSessionUser(member);
+                        const busy = String(updatingStaffId) === String(member.id);
+                        return (
+                          <button
+                            type="button"
+                            disabled={busy || (selfAccount && member.isActive)}
+                            onClick={() => handleToggleStaffStatus(member)}
+                            title={
+                              selfAccount && member.isActive
+                                ? 'Cannot deactivate your currently active admin session'
+                                : member.isActive
+                                  ? 'Deactivate staff access'
+                                  : 'Reactivate staff access'
+                            }
+                            className="btn btn-secondary btn-sm"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.35rem',
+                              fontSize: '0.72rem',
+                              padding: '0.28rem 0.6rem',
+                              color: member.isActive ? '#FCA5A5' : '#6EE7B7',
+                              borderColor: member.isActive ? 'rgba(248, 113, 113, 0.35)' : 'rgba(16, 185, 129, 0.35)'
+                            }}
+                          >
+                            <Power size={12} />
+                            <span>{busy ? 'Saving...' : member.isActive ? 'Deactivate' : 'Activate'}</span>
+                          </button>
+                        );
+                      })()}
                     </td>
                   </tr>
                 ))}

@@ -184,8 +184,9 @@ class EvidenceStorageTests {
             s3Provider, failingAttachmentRepo, incidentRepo, reportRepo, fixedUserService(citizen)
         );
 
+        byte[] pngContent = new byte[]{(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 1, 2, 3, 4};
         MockMultipartFile file = new MockMultipartFile(
-            "file", "leak_evidence.png", "image/png", new byte[]{1, 2, 3, 4}
+            "file", "leak_evidence.png", "image/png", pngContent
         );
 
         assertThatThrownBy(() -> service.store(incidentId, file, "Pipe burst"))
@@ -235,7 +236,8 @@ class EvidenceStorageTests {
             fixedUserService(stranger)
         );
 
-        MockMultipartFile uploadFile = new MockMultipartFile("file", "hack.png", "image/png", new byte[]{1, 2});
+        byte[] hackPng = new byte[]{(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 1, 2};
+        MockMultipartFile uploadFile = new MockMultipartFile("file", "hack.png", "image/png", hackPng);
         assertThatThrownBy(() -> service.store(incidentId, uploadFile, null))
             .isInstanceOf(AccessDeniedException.class);
         assertThatThrownBy(() -> service.loadForDownload(attachmentId))

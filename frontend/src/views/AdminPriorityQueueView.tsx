@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { IncidentSummaryResponse, CategoryResponse, LocationResponse } from '../types';
-import { incidentApi, referenceApi, parseApiError } from '../api/client';
+import { incidentApi, referenceApi, notificationApi, parseApiError } from '../api/client';
 import { AdminIncidentDetailDrawer } from '../components/admin/AdminIncidentDetailDrawer';
 import { AssignStaffModal } from '../components/admin/AssignStaffModal';
 import { CampusIncidentVisualizer } from '../components/admin/CampusIncidentVisualizer';
+import { CitizenNotificationDrawer } from '../components/citizen/CitizenNotificationDrawer';
 import { LoadingSkeleton } from '../components/common/LoadingSkeleton';
 import { StateBanner } from '../components/common/StateBanner';
-import { RefreshCw, Cpu, Lock, Server, Eye, ChevronLeft, ChevronRight, Copy, Check, User, Shield, UserCheck, Activity, AlertTriangle, Clock, CheckCircle2, ShieldAlert } from 'lucide-react';
+import { RefreshCw, Cpu, Lock, Server, Eye, ChevronLeft, ChevronRight, Copy, Check, User, Shield, UserCheck, Activity, AlertTriangle, Clock, CheckCircle2, ShieldAlert, Bell } from 'lucide-react';
 import { formatIncidentId } from '../utils/formatters';
 import { evaluateIncidentSla } from '../utils/slaEngine';
 
@@ -21,6 +22,8 @@ export const AdminPriorityQueueView: React.FC = () => {
   const [assigningIncident, setAssigningIncident] = useState<IncidentSummaryResponse | null>(null);
   const [drawerRefreshTrigger, setDrawerRefreshTrigger] = useState<number>(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showNotifications, setShowNotifications] = useState<boolean>(false);
+  const [unreadCount, setUnreadCount] = useState<number>(0);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
@@ -62,12 +65,17 @@ export const AdminPriorityQueueView: React.FC = () => {
   useEffect(() => {
     fetchIncidents();
     fetchReferences();
+    notificationApi.getUnreadCount().then(setUnreadCount).catch(() => {});
+    const pollInterval = setInterval(() => {
+      notificationApi.getUnreadCount().then(setUnreadCount).catch(() => {});
+    }, 60000);
+    return () => clearInterval(pollInterval);
   }, []);
 
   const totalIncidents = incidents.length;
   const criticalHighCount = incidents.filter(i => i.priorityLevel === 'CRITICAL' || i.priorityLevel === 'HIGH').length;
-  const openCount = incidents.filter(i => i.currentStatus !== 'RESOLVED' && i.currentStatus !== 'DUPLICATE').length;
-  const resolvedCount = incidents.filter(i => i.currentStatus === 'RESOLVED').length;
+  const openCount = incidents.filter(i => i.currentStatus !== 'RESOLVED' && i.currentStatus !== 'CLOSED').length;
+  const resolvedCount = incidents.filter(i => i.currentStatus === 'RESOLVED' || i.currentStatus === 'CLOSED').length;
   const safetyAlertsCount = incidents.filter(i => {
     const catName = i.categoryName || (typeof i.category === 'object' ? i.category?.name : undefined) || '';
     return catName.toLowerCase().includes('safety') || catName.toLowerCase().includes('road');
@@ -238,6 +246,31 @@ export const AdminPriorityQueueView: React.FC = () => {
           </div>
 
           <button
+            onClick={() => setShowNotifications(true)}
+            className="btn btn-secondary btn-sm"
+            style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', padding: '0.38rem 0.75rem', fontSize: '0.78rem', position: 'relative' }}
+            title="Open Admin Notification Center"
+          >
+            <Bell size={13} style={{ color: unreadCount > 0 ? 'var(--accent-cyan)' : 'var(--text-muted)' }} />
+            <span>Notifications</span>
+            {unreadCount > 0 && (
+              <span
+                style={{
+                  backgroundColor: 'var(--accent-cyan)',
+                  color: '#020617',
+                  fontSize: '0.65rem',
+                  fontWeight: 800,
+                  padding: '0.1rem 0.45rem',
+                  borderRadius: '9999px',
+                  lineHeight: 1.2
+                }}
+              >
+                {unreadCount}
+              </span>
+            )}
+          </button>
+
+          <button
             onClick={fetchIncidents}
             disabled={isLoadingIncidents}
             className="btn btn-secondary btn-sm"
@@ -357,8 +390,6 @@ export const AdminPriorityQueueView: React.FC = () => {
               <option value="IN_PROGRESS">IN_PROGRESS</option>
               <option value="RESOLVED">RESOLVED</option>
               <option value="CLOSED">CLOSED</option>
-              <option value="NEW">NEW</option>
-              <option value="DUPLICATE">DUPLICATE</option>
             </select>
 
             <select
@@ -645,6 +676,19 @@ export const AdminPriorityQueueView: React.FC = () => {
           }}
         />
       )}
+
+      {/* Admin Notification Drawer */}
+      <CitizenNotificationDrawer
+        isOpen={showNotifications}
+        onClose={() => setShowNotifications(false)}
+        portalLabel="ADMIN TELEMETRY"
+        onNotificationRead={() => {
+          notificationApi.getUnreadCount().then(setUnreadCount).catch(() => {});
+        }}
+        onSelectIncident={(incId) => {
+          setSelectedIncidentId(incId);
+        }}
+      />
     </div>
   );
 };

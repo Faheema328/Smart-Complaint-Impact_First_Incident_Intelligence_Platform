@@ -1,13 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { IncidentSummaryResponse, CategoryResponse, LocationResponse } from '../types';
-import { incidentApi, referenceApi, workflowApi, parseApiError } from '../api/client';
+import { incidentApi, referenceApi, workflowApi, notificationApi, parseApiError } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { IncidentDeepDiveModal } from '../components/incidents/IncidentDeepDiveModal';
+import { CitizenNotificationDrawer } from '../components/citizen/CitizenNotificationDrawer';
 import { LoadingSkeleton } from '../components/common/LoadingSkeleton';
 import { StateBanner } from '../components/common/StateBanner';
 import { StatusBadge } from '../components/common/StatusBadge';
 import {
-  RefreshCw, Cpu, Server, Lock, Filter, Eye, ChevronLeft, ChevronRight, Search, Copy, Check, User, Shield, Play, CheckCircle2, Activity, AlertTriangle, Clock, ShieldAlert
+  RefreshCw, Cpu, Server, Lock, Filter, Eye, ChevronLeft, ChevronRight, Search, Copy, Check, User, Shield, Play, CheckCircle2, Activity, AlertTriangle, Clock, ShieldAlert, Bell
 } from 'lucide-react';
 import { formatIncidentId } from '../utils/formatters';
 import { evaluateIncidentSla } from '../utils/slaEngine';
@@ -25,6 +26,8 @@ export const OperatorIncidentView: React.FC = () => {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [openWithResolve, setOpenWithResolve] = useState<boolean>(false);
+  const [showNotifications, setShowNotifications] = useState<boolean>(false);
+  const [unreadCount, setUnreadCount] = useState<number>(0);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
@@ -57,6 +60,7 @@ export const OperatorIncidentView: React.FC = () => {
       if (locResult.status === 'fulfilled' && Array.isArray(locResult.value)) {
         setLocations(locResult.value);
       }
+      notificationApi.getUnreadCount().then(setUnreadCount).catch(() => {});
     } catch (err) {
       setError(parseApiError(err));
     } finally {
@@ -66,6 +70,10 @@ export const OperatorIncidentView: React.FC = () => {
 
   useEffect(() => {
     loadData();
+    const pollInterval = setInterval(() => {
+      notificationApi.getUnreadCount().then(setUnreadCount).catch(() => {});
+    }, 60000);
+    return () => clearInterval(pollInterval);
   }, []);
 
   const isAssignedToCurrentUser = (inc: IncidentSummaryResponse): boolean => {
@@ -94,7 +102,7 @@ export const OperatorIncidentView: React.FC = () => {
   const criticalHighCount = incidents.filter(i => i.priorityLevel === 'CRITICAL' || i.priorityLevel === 'HIGH').length;
   const myAssignedCount = incidents.filter(i => isAssignedToCurrentUser(i)).length;
   const inProgressCount = incidents.filter(i => i.currentStatus === 'IN_PROGRESS').length;
-  const resolvedCount = incidents.filter(i => i.currentStatus === 'RESOLVED').length;
+  const resolvedCount = incidents.filter(i => i.currentStatus === 'RESOLVED' || i.currentStatus === 'CLOSED').length;
 
   // Active SLA Tracking across assigned/open incidents
   const myOverdueCount = incidents.filter(i => {
@@ -227,6 +235,31 @@ export const OperatorIncidentView: React.FC = () => {
               <Server size={13} style={{ color: 'var(--accent-emerald)' }} /> SUPPORT AVAILABLE
             </span>
           </div>
+
+          <button
+            onClick={() => setShowNotifications(true)}
+            className="btn btn-secondary btn-sm"
+            style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', padding: '0.38rem 0.75rem', fontSize: '0.78rem', position: 'relative' }}
+            title="Open Operator Notification Center"
+          >
+            <Bell size={13} style={{ color: unreadCount > 0 ? 'var(--accent-cyan)' : 'var(--text-muted)' }} />
+            <span>Notifications</span>
+            {unreadCount > 0 && (
+              <span
+                style={{
+                  backgroundColor: 'var(--accent-cyan)',
+                  color: '#020617',
+                  fontSize: '0.65rem',
+                  fontWeight: 800,
+                  padding: '0.1rem 0.45rem',
+                  borderRadius: '9999px',
+                  lineHeight: 1.2
+                }}
+              >
+                {unreadCount}
+              </span>
+            )}
+          </button>
 
           <button
             onClick={loadData}
@@ -367,8 +400,6 @@ export const OperatorIncidentView: React.FC = () => {
               <option value="IN_PROGRESS">IN_PROGRESS</option>
               <option value="RESOLVED">RESOLVED</option>
               <option value="CLOSED">CLOSED</option>
-              <option value="NEW">NEW</option>
-              <option value="DUPLICATE">DUPLICATE</option>
             </select>
 
             <select
@@ -700,6 +731,20 @@ export const OperatorIncidentView: React.FC = () => {
           initialShowResolveForm={openWithResolve}
         />
       )}
+
+      {/* Operator Notification Drawer */}
+      <CitizenNotificationDrawer
+        isOpen={showNotifications}
+        onClose={() => setShowNotifications(false)}
+        portalLabel="OPERATOR TELEMETRY"
+        onNotificationRead={() => {
+          notificationApi.getUnreadCount().then(setUnreadCount).catch(() => {});
+        }}
+        onSelectIncident={(incId) => {
+          setOpenWithResolve(false);
+          setSelectedIncidentId(incId);
+        }}
+      />
     </div>
   );
 };

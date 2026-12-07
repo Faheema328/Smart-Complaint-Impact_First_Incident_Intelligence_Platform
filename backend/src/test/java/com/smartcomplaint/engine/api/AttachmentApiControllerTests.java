@@ -180,7 +180,8 @@ class AttachmentApiControllerTests {
     @Test
     @DisplayName("4. Stranger Upload Isolation — Citizen cannot upload evidence to another user's incident")
     void testCitizenCannotUploadToOtherUserIncident() throws Exception {
-        MockMultipartFile file = new MockMultipartFile("file", "evidence.png", "image/png", new byte[]{1, 2, 3});
+        byte[] pngContent = new byte[]{(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 1, 2, 3};
+        MockMultipartFile file = new MockMultipartFile("file", "evidence.png", "image/png", pngContent);
 
         mockMvc.perform(multipart("/api/v1/incidents/{id}/attachments", incidentA.getId())
                 .file(file)
@@ -212,7 +213,8 @@ class AttachmentApiControllerTests {
     @Test
     @DisplayName("6. Stranger Download Isolation — Citizen cannot download another user's attachment")
     void testCitizenCannotDownloadOtherUserAttachment() throws Exception {
-        MockMultipartFile file = new MockMultipartFile("file", "secret_proof.png", "image/png", new byte[]{4, 5, 6});
+        byte[] pngContent = new byte[]{(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 4, 5, 6};
+        MockMultipartFile file = new MockMultipartFile("file", "secret_proof.png", "image/png", pngContent);
 
         MvcResult uploadResult = mockMvc.perform(multipart("/api/v1/incidents/{id}/attachments", incidentA.getId())
                 .file(file)
@@ -292,8 +294,9 @@ class AttachmentApiControllerTests {
     @Test
     @DisplayName("9b. Storage Directory Isolation — Legitimate files are stored strictly within the configured root")
     void testStorageDirectoryIsolation() throws Exception {
+        byte[] pngContent = new byte[]{(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 1, 2, 3, 4};
         MockMultipartFile safeFile = new MockMultipartFile(
-            "file", "safe_proof.png", "image/png", new byte[]{1, 2, 3, 4}
+            "file", "safe_proof.png", "image/png", pngContent
         );
         MvcResult result = mockMvc.perform(multipart("/api/v1/incidents/{id}/attachments", incidentA.getId())
                 .file(safeFile)
@@ -341,7 +344,8 @@ class AttachmentApiControllerTests {
     @Test
     @DisplayName("11. Missing Stored File — Deleted local file returns clean HTTP 404 instead of 500")
     void testMissingLocalFileReturnsNotFound() throws Exception {
-        MockMultipartFile file = new MockMultipartFile("file", "ephemeral_proof.png", "image/png", new byte[]{7, 8, 9});
+        byte[] pngContent = new byte[]{(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 7, 8, 9};
+        MockMultipartFile file = new MockMultipartFile("file", "ephemeral_proof.png", "image/png", pngContent);
         MvcResult uploadResult = mockMvc.perform(multipart("/api/v1/incidents/{id}/attachments", incidentA.getId())
                 .file(file)
                 .header("Authorization", "Bearer " + tokenCitizenA))
@@ -381,5 +385,33 @@ class AttachmentApiControllerTests {
             .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Content-Type", startsWith("text/plain")))
             .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("X-Content-Type-Options", "nosniff"))
             .andExpect(content().bytes(payload));
+    }
+
+    @Test
+    @DisplayName("13. Magic-Byte Validation — Executable payload renamed to .png is rejected with HTTP 400")
+    void testExecutableSpoofedAsPngRejected() throws Exception {
+        MockMultipartFile fakePng = new MockMultipartFile(
+            "file", "malware.png", "image/png", "MZ\u0090\u0000disguised_executable".getBytes()
+        );
+
+        mockMvc.perform(multipart("/api/v1/incidents/{id}/attachments", incidentA.getId())
+                .file(fakePng)
+                .header("Authorization", "Bearer " + tokenCitizenA))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"));
+    }
+
+    @Test
+    @DisplayName("14. Binary-in-Text Guard — Binary NUL-byte payload disguised as .txt is rejected with HTTP 400")
+    void testBinaryPayloadDisguisedAsTxtRejected() throws Exception {
+        MockMultipartFile binaryAsTxt = new MockMultipartFile(
+            "file", "binary_dump.txt", "text/plain", new byte[]{'E', 'L', 'F', 0x00, 0x01, 0x02}
+        );
+
+        mockMvc.perform(multipart("/api/v1/incidents/{id}/attachments", incidentA.getId())
+                .file(binaryAsTxt)
+                .header("Authorization", "Bearer " + tokenCitizenA))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"));
     }
 }

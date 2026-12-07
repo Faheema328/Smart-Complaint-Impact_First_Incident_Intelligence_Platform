@@ -351,4 +351,24 @@ class SecurityAuthorizationTests {
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.data.report.reporter.id").value(otherUser.getId().toString()));
     }
+
+    @Test
+    @DisplayName("Deactivated User Guard — Existing JWT fails authentication once user is deactivated")
+    void testDeactivatedUserExistingJwtRejected() throws Exception {
+        String activeToken = jwtService.generateToken(regularUser);
+
+        // Sanity check: works while active
+        mockMvc.perform(get("/api/v1/reports")
+                .header("Authorization", "Bearer " + activeToken))
+            .andExpect(status().isOk());
+
+        // Deactivate account and verify previously minted token is rejected with 401
+        regularUser.setActive(false);
+        userRepository.saveAndFlush(regularUser);
+
+        mockMvc.perform(get("/api/v1/reports")
+                .header("Authorization", "Bearer " + activeToken))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.error.code").value("UNAUTHORIZED"));
+    }
 }

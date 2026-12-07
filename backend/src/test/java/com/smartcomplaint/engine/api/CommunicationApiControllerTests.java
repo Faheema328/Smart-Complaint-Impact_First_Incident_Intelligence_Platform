@@ -7,11 +7,13 @@ import com.smartcomplaint.engine.dto.response.ImpactRippleResponse;
 import com.smartcomplaint.engine.model.entity.Category;
 import com.smartcomplaint.engine.model.entity.Comment;
 import com.smartcomplaint.engine.model.entity.Incident;
+import com.smartcomplaint.engine.model.entity.IncidentAttachment;
 import com.smartcomplaint.engine.model.entity.Location;
 import com.smartcomplaint.engine.model.entity.User;
 import com.smartcomplaint.engine.model.enums.Role;
 import com.smartcomplaint.engine.repository.CategoryRepository;
 import com.smartcomplaint.engine.repository.CommentRepository;
+import com.smartcomplaint.engine.repository.IncidentAttachmentRepository;
 import com.smartcomplaint.engine.repository.IncidentRepository;
 import com.smartcomplaint.engine.repository.LocationRepository;
 import com.smartcomplaint.engine.repository.UserRepository;
@@ -52,6 +54,7 @@ class CommunicationApiControllerTests {
     @Autowired private LocationRepository locationRepository;
     @Autowired private IncidentRepository incidentRepository;
     @Autowired private CommentRepository commentRepository;
+    @Autowired private IncidentAttachmentRepository attachmentRepository;
     @Autowired private ReportApplicationService reportApplicationService;
 
     private User citizenA;
@@ -262,5 +265,33 @@ class CommunicationApiControllerTests {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(blankPayload))
             .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("11. Attachment IDOR Guard — Rejects referencing an attachment from another incident")
+    void testCrossIncidentAttachmentReferenceRejected() throws Exception {
+        Incident otherIncident = new Incident("Other Incident", "Separate issue", category, location);
+        otherIncident = incidentRepository.save(otherIncident);
+
+        IncidentAttachment otherAttachment = new IncidentAttachment(
+            otherIncident,
+            citizenB,
+            "other_evidence.png",
+            "image/png",
+            128L,
+            "evidence/" + otherIncident.getId() + "/other.png",
+            "Other incident attachment"
+        );
+        otherAttachment = attachmentRepository.save(otherAttachment);
+
+        String crossRefPayload = "{\"content\":\"Attempting cross-incident link\",\"messageType\":\"MESSAGE\",\"attachmentId\":\""
+            + otherAttachment.getId() + "\"}";
+
+        mockMvc.perform(post("/api/v1/incidents/{id}/comments", incidentA.getId())
+                .header("Authorization", "Bearer " + tokenCitizenA)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(crossRefPayload))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
     }
 }

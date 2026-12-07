@@ -1,16 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, lazy, useState, useEffect } from 'react';
 import { useAuth } from './context/AuthContext';
 import Header from './components/layout/Header';
 import Footer from './components/layout/Footer';
 import LandingView from './views/LandingView';
-import CitizenReportView from './views/CitizenReportView';
-import AdminPriorityQueueView from './views/AdminPriorityQueueView';
-import OperatorIncidentView from './views/OperatorIncidentView';
-import AdminStaffManagementView from './views/AdminStaffManagementView';
-import OperationsAnalyticsView from './views/OperationsAnalyticsView';
-import HealthCheckPage from './pages/HealthCheckPage';
 import { AuthModal } from './components/AuthModal';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { LoadingSkeleton } from './components/common/LoadingSkeleton';
+
+const CitizenReportView = lazy(() => import('./views/CitizenReportView'));
+const AdminPriorityQueueView = lazy(() => import('./views/AdminPriorityQueueView'));
+const OperatorIncidentView = lazy(() => import('./views/OperatorIncidentView'));
+const AdminStaffManagementView = lazy(() => import('./views/AdminStaffManagementView'));
+const OperationsAnalyticsView = lazy(() => import('./views/OperationsAnalyticsView'));
+const HealthCheckPage = lazy(() => import('./pages/HealthCheckPage'));
 
 const App: React.FC = () => {
   const { currentRole, currentView, setCurrentView } = useAuth();
@@ -93,7 +95,9 @@ const App: React.FC = () => {
       />
       <main style={{ flex: '1 0 auto', maxWidth: '1280px', margin: '0 auto', padding: '1rem 1.25rem 3rem', width: '100%', boxSizing: 'border-box' }}>
         <ErrorBoundary>
-          {renderMainView()}
+          <Suspense fallback={<LoadingSkeleton count={4} />}>
+            {renderMainView()}
+          </Suspense>
         </ErrorBoundary>
       </main>
       <Footer onNavigate={handleNavigate} />

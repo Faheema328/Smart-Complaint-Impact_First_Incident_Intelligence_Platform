@@ -112,7 +112,8 @@ class Phase6Step3aSecurityRegressionTests {
         incidentA = incidentRepository.findById(ripple.getIncident().getId()).orElseThrow();
 
         // Seed 1 attachment for incidentA
-        MockMultipartFile file = new MockMultipartFile("file", "evidence_reg.png", "image/png", new byte[]{1, 2, 3});
+        byte[] pngContent = new byte[]{(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 1, 2, 3};
+        MockMultipartFile file = new MockMultipartFile("file", "evidence_reg.png", "image/png", pngContent);
         MvcResult res = mockMvc.perform(multipart("/api/v1/incidents/{id}/attachments", incidentA.getId())
                 .file(file)
                 .param("description", "Seeded attachment for regression testing")

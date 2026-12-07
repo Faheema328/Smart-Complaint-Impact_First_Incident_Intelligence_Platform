@@ -11,6 +11,8 @@ export function formatIncidentId(
     incidentDisplayId?: string | null;
     id?: string | number | null;
     incidentId?: string | number | null;
+    hasLinkedIncident?: boolean;
+    reportId?: string | null;
   } | string | number | null
 ): string {
   if (incidentOrId === null || incidentOrId === undefined || incidentOrId === '') {
@@ -19,6 +21,14 @@ export function formatIncidentId(
 
   // If passed an incident / report object
   if (typeof incidentOrId === 'object') {
+    if (incidentOrId.hasLinkedIncident === false) {
+      const reportRef = String(incidentOrId.reportId ?? incidentOrId.id ?? '').trim();
+      const cleanHex = reportRef.replace(/-/g, '');
+      if (cleanHex.length >= 8) {
+        return `RPT-${cleanHex.substring(0, 8).toUpperCase()}`;
+      }
+      return reportRef ? `RPT-${reportRef.toUpperCase()}` : 'PENDING';
+    }
     if (incidentOrId.displayId && typeof incidentOrId.displayId === 'string' && incidentOrId.displayId.trim().length > 0) {
       return incidentOrId.displayId.trim();
     }

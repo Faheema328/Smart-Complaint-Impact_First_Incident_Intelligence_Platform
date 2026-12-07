@@ -1,14 +1,15 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { IncidentSummaryResponse, IncidentDetailResponse, StatusHistoryResponse, AuditLogResponse } from '../../types';
-import { incidentApi, workflowApi, parseApiError } from '../../api/client';
+import { incidentApi, workflowApi, attachmentApi, parseApiError } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { StateBanner } from '../common/StateBanner';
 import { LoadingSkeleton } from '../common/LoadingSkeleton';
 import { StatusBadge } from '../common/StatusBadge';
+import { StaffEvidenceAndCommunicationPanel, ResolutionProofBadge } from './StaffEvidenceAndCommunicationPanel';
 import {
   X, Copy, Check, User, Shield, MapPin, Tag, Users, AlertTriangle,
   Play, CheckCircle2, RefreshCw, History, ArrowRight, Activity, ChevronDown, ChevronUp, Lock,
-  Sparkles, Clock, CheckSquare, Wrench, AlertOctagon
+  Sparkles, Clock, CheckSquare, Wrench, AlertOctagon, UploadCloud
 } from 'lucide-react';
 import { formatIncidentId } from '../../utils/formatters';
 import { evaluateIncidentSla, SlaEvaluationResult } from '../../utils/slaEngine';
@@ -45,6 +46,8 @@ export const IncidentDeepDiveModal: React.FC<Props> = ({
   const [showResolveForm, setShowResolveForm] = useState<boolean>(initialShowResolveForm);
   const [resolutionSummary, setResolutionSummary] = useState<string>('');
   const [rootCause, setRootCause] = useState<string>('');
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [proofImageUrlInput, setProofImageUrlInput] = useState<string>('');
 
   const activeId = initialIncident?.id || incidentId;
 
@@ -216,10 +219,14 @@ export const IncidentDeepDiveModal: React.FC<Props> = ({
 
   const handleResolve = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isUpdatingStatus) return;
+    if (!activeId || isUpdatingStatus) return;
 
     if (!resolutionSummary.trim()) {
       setStatusActionError('Please provide a resolution summary describing the fix.');
+      return;
+    }
+    if (!rootCause.trim()) {
+      setStatusActionError('Root cause classification is mandatory when resolving an incident.');
       return;
     }
 
@@ -228,15 +235,24 @@ export const IncidentDeepDiveModal: React.FC<Props> = ({
     setStatusActionSuccess(null);
 
     try {
+      let resolvedProofUrl = proofImageUrlInput.trim() || undefined;
+      if (proofFile) {
+        const uploadedProof = await attachmentApi.uploadAttachment(activeId, proofFile, 'Resolution proof');
+        resolvedProofUrl = uploadedProof.downloadUrl || `/api/v1/attachments/${uploadedProof.id}/download`;
+      }
+
       await workflowApi.updateStatus({
         incidentId: activeId,
         status: 'RESOLVED',
         reason: 'Incident resolved by operator',
         resolutionSummary: resolutionSummary.trim(),
-        rootCause: rootCause.trim() ? rootCause.trim() : undefined
+        rootCause: rootCause.trim(),
+        proofImageUrl: resolvedProofUrl
       });
       setStatusActionSuccess('Complaint successfully marked as RESOLVED.');
       setShowResolveForm(false);
+      setProofFile(null);
+      setProofImageUrlInput('');
       loadDetail();
       onIncidentUpdated?.();
     } catch (err) {
@@ -966,6 +982,11 @@ export const IncidentDeepDiveModal: React.FC<Props> = ({
                   )}
                 </div>
 
+                {/* Evidence Attachments & Citizen Communication Thread */}
+                {activeId && (
+                  <StaffEvidenceAndCommunicationPanel incidentId={activeId} />
+                )}
+
                 {/* Workflow & Operational Controls Section - Always Rendered in Content Stack */}
                 <div style={{
                   padding: '1.25rem',
@@ -1125,11 +1146,12 @@ export const IncidentDeepDiveModal: React.FC<Props> = ({
                               </div>
                               <div>
                                 <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.35rem' }}>
-                                  Root Cause <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(Optional)</span>
+                                  Root Cause <span style={{ color: 'var(--accent-critical)' }}>*</span>
                                 </label>
                                 <input
                                   type="text"
                                   className="input"
+                                  required
                                   disabled={isUpdatingStatus}
                                   placeholder="Identified root cause (e.g. pipe joint corrosion, electrical fuse blown)..."
                                   value={rootCause}
@@ -1147,10 +1169,67 @@ export const IncidentDeepDiveModal: React.FC<Props> = ({
                                   }}
                                 />
                               </div>
+                              <div>
+                                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.35rem' }}>
+                                  Resolution Proof Attachment <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(Optional)</span>
+                                </label>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                                  <label
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '0.4rem',
+                                      fontSize: '0.75rem',
+                                      color: '#BAE6FD',
+                                      backgroundColor: 'var(--bg-surface)',
+                                      border: '1px dashed var(--border-color)',
+                                      borderRadius: '6px',
+                                      padding: '0.45rem 0.7rem',
+                                      cursor: 'pointer'
+                                    }}
+                                  >
+                                    <UploadCloud size={14} style={{ color: 'var(--accent-cyan)' }} />
+                                    <span>{proofFile ? `${proofFile.name} (${Math.round(proofFile.size / 1024)} KB)` : 'Upload resolution photo/document (.png, .jpg, .pdf, .txt)'}</span>
+                                    <input
+                                      type="file"
+                                      accept=".jpg,.jpeg,.png,.webp,.gif,.pdf,.txt"
+                                      disabled={isUpdatingStatus}
+                                      onChange={(e) => setProofFile(e.target.files?.[0] ?? null)}
+                                      style={{ display: 'none' }}
+                                    />
+                                  </label>
+                                  {!proofFile && (
+                                    <input
+                                      type="text"
+                                      className="input"
+                                      disabled={isUpdatingStatus}
+                                      placeholder="Or enter proof URL (https://... or /api/v1/attachments/...)"
+                                      value={proofImageUrlInput}
+                                      onChange={(e) => setProofImageUrlInput(e.target.value)}
+                                      style={{
+                                        width: '100%',
+                                        padding: '0.45rem 0.75rem',
+                                        fontSize: '0.78rem',
+                                        backgroundColor: 'var(--bg-input)',
+                                        border: '1px solid var(--border-color)',
+                                        borderRadius: '6px',
+                                        color: 'var(--text-main)',
+                                        outline: 'none',
+                                        boxSizing: 'border-box'
+                                      }}
+                                    />
+                                  )}
+                                </div>
+                              </div>
                               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.25rem' }}>
                                 <button
                                   type="button"
-                                  onClick={() => { setShowResolveForm(false); setStatusActionError(null); }}
+                                  onClick={() => {
+                                    setShowResolveForm(false);
+                                    setStatusActionError(null);
+                                    setProofFile(null);
+                                    setProofImageUrlInput('');
+                                  }}
                                   disabled={isUpdatingStatus}
                                   className="btn btn-secondary btn-sm"
                                 >
@@ -1158,7 +1237,7 @@ export const IncidentDeepDiveModal: React.FC<Props> = ({
                                 </button>
                                 <button
                                   type="submit"
-                                  disabled={isUpdatingStatus || !resolutionSummary.trim()}
+                                  disabled={isUpdatingStatus || !resolutionSummary.trim() || !rootCause.trim()}
                                   className="btn btn-primary btn-sm"
                                   style={{
                                     display: 'inline-flex',
@@ -1241,6 +1320,15 @@ export const IncidentDeepDiveModal: React.FC<Props> = ({
                             {rootCauseDisplay || 'Not provided'}
                           </div>
                         </div>
+
+                        {resolutionRecord?.proofImageUrl && (
+                          <div>
+                            <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem', display: 'block', marginBottom: '0.15rem' }}>
+                              Resolution Proof
+                            </span>
+                            <ResolutionProofBadge proofImageUrl={resolutionRecord.proofImageUrl} />
+                          </div>
+                        )}
 
                         {resolvedByName && (
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.1rem' }}>

@@ -389,4 +389,45 @@ class NotificationApiControllerTests {
         );
         assertThat(dupe).isNull();
     }
+
+    @Test
+    @DisplayName("13. Recurring Lifecycle Events — Follow-up clarification/assignment succeeds after prior alert is read")
+    void testFollowUpRecurringNotificationAllowedAfterRead() throws Exception {
+        Notification first = notificationService.createNotification(
+            citizenA,
+            testIncident,
+            "Clarification Needed #1",
+            "Please share photo of panel breaker.",
+            NotificationType.CLARIFICATION_REQUESTED
+        );
+        assertThat(first).isNotNull();
+
+        // Blocked while still unread
+        Notification suppressedWhileUnread = notificationService.createNotification(
+            citizenA,
+            testIncident,
+            "Clarification Needed #2",
+            "Duplicate while unread",
+            NotificationType.CLARIFICATION_REQUESTED
+        );
+        assertThat(suppressedWhileUnread).isNull();
+
+        // Mark first notification read
+        mockMvc.perform(post("/api/v1/notifications/{id}/read", first.getId())
+                .header("Authorization", "Bearer " + tokenCitizenA))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.read").value(true));
+
+        // Follow-up clarification notification must now succeed
+        Notification second = notificationService.createNotification(
+            citizenA,
+            testIncident,
+            "Clarification Needed #2",
+            "Additional clarification requested after citizen response.",
+            NotificationType.CLARIFICATION_REQUESTED
+        );
+        assertThat(second).isNotNull();
+        assertThat(second.getId()).isNotEqualTo(first.getId());
+        assertThat(second.isRead()).isFalse();
+    }
 }

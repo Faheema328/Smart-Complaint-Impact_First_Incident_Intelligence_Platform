@@ -3,12 +3,20 @@ package com.smartcomplaint.engine.api;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartcomplaint.engine.dto.request.CreateReportRequest;
 import com.smartcomplaint.engine.model.entity.Category;
+import com.smartcomplaint.engine.model.entity.Incident;
 import com.smartcomplaint.engine.model.entity.Location;
+import com.smartcomplaint.engine.model.entity.Report;
 import com.smartcomplaint.engine.model.entity.User;
+import com.smartcomplaint.engine.model.enums.IncidentStatus;
+import com.smartcomplaint.engine.model.enums.PriorityLevel;
+import com.smartcomplaint.engine.model.enums.ReportStatus;
 import com.smartcomplaint.engine.model.enums.Role;
 import com.smartcomplaint.engine.repository.CategoryRepository;
+import com.smartcomplaint.engine.repository.IncidentRepository;
 import com.smartcomplaint.engine.repository.LocationRepository;
+import com.smartcomplaint.engine.repository.ReportRepository;
 import com.smartcomplaint.engine.repository.UserRepository;
+import com.smartcomplaint.engine.security.CustomUserDetails;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -24,6 +32,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -41,6 +50,8 @@ class ReportApiControllerTests {
     @Autowired private CategoryRepository categoryRepository;
     @Autowired private LocationRepository locationRepository;
     @Autowired private UserRepository userRepository;
+    @Autowired private IncidentRepository incidentRepository;
+    @Autowired private ReportRepository reportRepository;
 
     private Category category;
     private Location location;
@@ -153,5 +164,60 @@ class ReportApiControllerTests {
         assertThat(anon).isNotNull();
         assertThat(anon.isActive()).isFalse();
         assertThat(anon.getPasswordHash()).doesNotContain("pass");
+    }
+
+    @Test
+    @DisplayName("GET /api/v1/reports — Returns actual incidentStatus and priority for linked reports and nulls for unlinked reports")
+    void testGetReportsExposesLinkedIncidentStatusAndHandlesUnlinked() throws Exception {
+        Incident linkedIncident = new Incident("Ceiling Leak", "Water dripping in corridor", category, location);
+        linkedIncident.setDisplayId("INC-777");
+        linkedIncident.setCurrentStatus(IncidentStatus.IN_PROGRESS);
+        linkedIncident.setCurrentPriorityScore(72.5);
+        linkedIncident.setPriorityLevel(PriorityLevel.HIGH);
+        linkedIncident = incidentRepository.save(linkedIncident);
+
+        Report linkedReport = new Report(reporter, "Ceiling Leak Report", "Corridor leak", category, location, 8, 7, 15, true);
+        linkedReport.setStatus(ReportStatus.LINKED);
+        linkedReport.setIncident(linkedIncident);
+        linkedReport = reportRepository.save(linkedReport);
+
+        Report unlinkedReport = new Report(reporter, "Unlinked Gate Issue", "Gate sensor glitch", category, location, 4, 3, 2, false);
+        unlinkedReport.setStatus(ReportStatus.SUBMITTED);
+        unlinkedReport = reportRepository.save(unlinkedReport);
+
+        CustomUserDetails citizenPrincipal = new CustomUserDetails(reporter);
+
+        mockMvc.perform(get("/api/v1/reports")
+                .with(user(citizenPrincipal))
+                .param("page", "0")
+                .param("size", "20"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data[?(@.title=='Ceiling Leak Report')].status").value(hasItem("LINKED")))
+            .andExpect(jsonPath("$.data[?(@.title=='Ceiling Leak Report')].incidentStatus").value(hasItem("IN_PROGRESS")))
+            .andExpect(jsonPath("$.data[?(@.title=='Ceiling Leak Report')].priorityScore").value(hasItem(72.5)))
+            .andExpect(jsonPath("$.data[?(@.title=='Ceiling Leak Report')].priorityLevel").value(hasItem("HIGH")))
+            .andExpect(jsonPath("$.data[?(@.title=='Ceiling Leak Report')].incidentDisplayId").value(hasItem("INC-777")))
+            .andExpect(jsonPath("$.data[?(@.title=='Unlinked Gate Issue')].status").value(hasItem("SUBMITTED")))
+            .andExpect(jsonPath("$.data[?(@.title=='Unlinked Gate Issue')].incidentId").value(hasItem(nullValue())))
+            .andExpect(jsonPath("$.data[?(@.title=='Unlinked Gate Issue')].incidentStatus").value(hasItem(nullValue())))
+            .andExpect(jsonPath("$.data[?(@.title=='Unlinked Gate Issue')].priorityScore").value(hasItem(nullValue())))
+            .andExpect(jsonPath("$.data[?(@.title=='Unlinked Gate Issue')].priorityLevel").value(hasItem(nullValue())));
+
+        mockMvc.perform(get("/api/v1/reports/{id}", linkedReport.getId())
+                .with(user(citizenPrincipal)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.status").value("LINKED"))
+            .andExpect(jsonPath("$.data.incidentStatus").value("IN_PROGRESS"))
+            .andExpect(jsonPath("$.data.priorityScore").value(72.5))
+            .andExpect(jsonPath("$.data.priorityLevel").value("HIGH"));
+
+        mockMvc.perform(get("/api/v1/reports/{id}", unlinkedReport.getId())
+                .with(user(citizenPrincipal)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.status").value("SUBMITTED"))
+            .andExpect(jsonPath("$.data.incidentId").value(nullValue()))
+            .andExpect(jsonPath("$.data.incidentStatus").value(nullValue()))
+            .andExpect(jsonPath("$.data.priorityScore").value(nullValue()))
+            .andExpect(jsonPath("$.data.priorityLevel").value(nullValue()));
     }
 }

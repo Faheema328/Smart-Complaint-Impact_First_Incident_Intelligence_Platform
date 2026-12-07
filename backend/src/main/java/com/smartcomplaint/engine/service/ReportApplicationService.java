@@ -224,6 +224,16 @@ public class ReportApplicationService {
 
     @Transactional(readOnly = true)
     public Page<ReportResponse> getReports(Pageable pageable, ReportStatus status, UUID categoryId, UUID locationId, UUID incidentId) {
+        UUID currentUserId = currentUserService.getCurrentUserId();
+        boolean isStaff = currentUserService.isCurrentUserAdminOrOperator();
+
+        if (incidentId == null && status == null && categoryId == null && locationId == null) {
+            if (currentUserId != null && !isStaff) {
+                return reportRepository.findByReporterId(currentUserId, pageable).map(mapper::toReportResponse);
+            }
+            return reportRepository.findAll(pageable).map(mapper::toReportResponse);
+        }
+
         List<Report> reports;
         if (incidentId != null) {
             reports = reportRepository.findByIncidentId(incidentId);
@@ -235,8 +245,7 @@ public class ReportApplicationService {
             reports = reportRepository.findAll();
         }
 
-        if (currentUserService.getCurrentUserId() != null && !currentUserService.isCurrentUserAdminOrOperator()) {
-            UUID currentUserId = currentUserService.getCurrentUserId();
+        if (currentUserId != null && !isStaff) {
             reports = reports.stream()
                 .filter(r -> r.getReporter() != null && currentUserId.equals(r.getReporter().getId()))
                 .collect(Collectors.toList());

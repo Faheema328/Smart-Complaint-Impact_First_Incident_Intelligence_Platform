@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { IncidentSummaryResponse, IncidentDetailResponse, StatusHistoryResponse, AuditLogResponse } from '../../types';
-import { incidentApi, workflowApi, parseApiError } from '../../api/client';
+import { incidentApi, workflowApi, attachmentApi, parseApiError } from '../../api/client';
 import {
   X, UserCheck, Copy, Check, User, Shield, MapPin, Tag, Clock, Users, AlertTriangle,
   CheckCircle2, History, ArrowRight, Activity, ChevronDown, ChevronUp, Sparkles,
-  AlertOctagon, CheckSquare, Wrench, Lock, Play, FileText
+  AlertOctagon, CheckSquare, Wrench, Lock, Play, FileText, UploadCloud
 } from 'lucide-react';
 import { LoadingSkeleton } from '../common/LoadingSkeleton';
 import { StatusBadge } from '../common/StatusBadge';
+import { StaffEvidenceAndCommunicationPanel, ResolutionProofBadge } from '../incidents/StaffEvidenceAndCommunicationPanel';
 import { formatIncidentId } from '../../utils/formatters';
 import { evaluateIncidentSla, SlaEvaluationResult } from '../../utils/slaEngine';
 import { generateResponseRecommendation, ResponseRecommendation } from '../../utils/recommendationEngine';
@@ -42,6 +43,8 @@ export const AdminIncidentDetailDrawer: React.FC<Props> = ({
   const [showResolveForm, setShowResolveForm] = useState<boolean>(false);
   const [resolutionSummaryInput, setResolutionSummaryInput] = useState<string>('');
   const [rootCauseInput, setRootCauseInput] = useState<string>('');
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [proofImageUrlInput, setProofImageUrlInput] = useState<string>('');
 
   const activeId = initialIncident?.id || incidentId;
 
@@ -162,10 +165,14 @@ export const AdminIncidentDetailDrawer: React.FC<Props> = ({
 
   const handleResolveComplaint = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isUpdatingStatus) return;
+    if (!activeId || isUpdatingStatus) return;
 
     if (!resolutionSummaryInput.trim()) {
       setStatusActionError('Resolution summary is required to mark incident resolved.');
+      return;
+    }
+    if (!rootCauseInput.trim()) {
+      setStatusActionError('Root cause classification is mandatory when resolving an incident.');
       return;
     }
 
@@ -174,15 +181,24 @@ export const AdminIncidentDetailDrawer: React.FC<Props> = ({
     setStatusActionSuccess(null);
 
     try {
+      let resolvedProofUrl = proofImageUrlInput.trim() || undefined;
+      if (proofFile) {
+        const uploadedProof = await attachmentApi.uploadAttachment(activeId, proofFile, 'Resolution proof');
+        resolvedProofUrl = uploadedProof.downloadUrl || `/api/v1/attachments/${uploadedProof.id}/download`;
+      }
+
       await workflowApi.updateStatus({
         incidentId: activeId,
         status: 'RESOLVED',
         reason: 'Incident marked resolved by administrator',
         resolutionSummary: resolutionSummaryInput.trim(),
-        rootCause: rootCauseInput.trim() ? rootCauseInput.trim() : undefined
+        rootCause: rootCauseInput.trim(),
+        proofImageUrl: resolvedProofUrl
       });
       setStatusActionSuccess('Complaint marked as RESOLVED.');
       setShowResolveForm(false);
+      setProofFile(null);
+      setProofImageUrlInput('');
       loadDetail();
       onIncidentUpdated?.();
     } catch (err) {
@@ -748,6 +764,15 @@ export const AdminIncidentDetailDrawer: React.FC<Props> = ({
                         </div>
                       </div>
 
+                      {resolutionRecord?.proofImageUrl && (
+                        <div>
+                          <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem', display: 'block', marginBottom: '0.2rem' }}>
+                            Resolution Proof
+                          </span>
+                          <ResolutionProofBadge proofImageUrl={resolutionRecord.proofImageUrl} />
+                        </div>
+                      )}
+
                       {resolvedByName && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.1rem' }}>
                           <span>Resolved by:</span>
@@ -791,10 +816,11 @@ export const AdminIncidentDetailDrawer: React.FC<Props> = ({
 
                     <div>
                       <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.25rem' }}>
-                        Root Cause (Optional)
+                        Root Cause (Required) *
                       </label>
                       <input
                         className="input"
+                        required
                         value={rootCauseInput}
                         onChange={(e) => setRootCauseInput(e.target.value)}
                         placeholder="E.g., Component wear, gasket deterioration, power surge..."
@@ -802,10 +828,54 @@ export const AdminIncidentDetailDrawer: React.FC<Props> = ({
                       />
                     </div>
 
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.25rem' }}>
+                        Resolution Proof Photo / Document (Optional)
+                      </label>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                        <label
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.4rem',
+                            fontSize: '0.75rem',
+                            color: '#BAE6FD',
+                            backgroundColor: 'var(--bg-surface)',
+                            border: '1px dashed var(--border-color)',
+                            borderRadius: '6px',
+                            padding: '0.45rem 0.7rem',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <UploadCloud size={14} style={{ color: 'var(--accent-cyan)' }} />
+                          <span>{proofFile ? `${proofFile.name} (${Math.round(proofFile.size / 1024)} KB)` : 'Upload private proof image/PDF (.png, .jpg, .pdf, .txt)'}</span>
+                          <input
+                            type="file"
+                            accept=".jpg,.jpeg,.png,.webp,.gif,.pdf,.txt"
+                            onChange={(e) => setProofFile(e.target.files?.[0] ?? null)}
+                            style={{ display: 'none' }}
+                          />
+                        </label>
+                        {!proofFile && (
+                          <input
+                            className="input"
+                            value={proofImageUrlInput}
+                            onChange={(e) => setProofImageUrlInput(e.target.value)}
+                            placeholder="Or paste proof image URL (https://... or /api/v1/attachments/...)"
+                            style={{ width: '100%', fontSize: '0.78rem' }}
+                          />
+                        )}
+                      </div>
+                    </div>
+
                     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
                       <button
                         type="button"
-                        onClick={() => setShowResolveForm(false)}
+                        onClick={() => {
+                          setShowResolveForm(false);
+                          setProofFile(null);
+                          setProofImageUrlInput('');
+                        }}
                         className="btn btn-secondary btn-sm"
                       >
                         Cancel
@@ -839,6 +909,14 @@ export const AdminIncidentDetailDrawer: React.FC<Props> = ({
                     </div>
                   </div>
                 </div>
+
+                {/* Evidence Attachments & Citizen Communication Thread */}
+                {activeId && (
+                  <StaffEvidenceAndCommunicationPanel
+                    incidentId={activeId}
+                    refreshTrigger={refreshTrigger}
+                  />
+                )}
 
                 {/* Incident Lifecycle Timeline */}
                 <div style={{

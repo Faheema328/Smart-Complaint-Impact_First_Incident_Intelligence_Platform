@@ -3,14 +3,19 @@ package com.smartcomplaint.engine.service;
 import com.smartcomplaint.engine.dto.request.CreateStaffRequest;
 import com.smartcomplaint.engine.dto.response.StaffResponse;
 import com.smartcomplaint.engine.exception.InvalidRequestException;
+import com.smartcomplaint.engine.exception.ResourceNotFoundException;
 import com.smartcomplaint.engine.model.entity.User;
 import com.smartcomplaint.engine.model.enums.Role;
 import com.smartcomplaint.engine.repository.UserRepository;
+import com.smartcomplaint.engine.security.CurrentUserService;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Service
@@ -18,10 +23,15 @@ public class AdminStaffApplicationService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final CurrentUserService currentUserService;
 
-    public AdminStaffApplicationService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
+    public AdminStaffApplicationService(
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            CurrentUserService currentUserService) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.currentUserService = currentUserService;
     }
 
     @Transactional
@@ -62,16 +72,43 @@ public class AdminStaffApplicationService {
 
     @Transactional(readOnly = true)
     public List<StaffResponse> getStaffList() {
-        return userRepository.findAll().stream()
-            .filter(u -> u.getRole() == Role.ROLE_OPERATOR || u.getRole() == Role.ROLE_ADMIN)
-            .map(u -> new StaffResponse(
-                u.getId(),
-                u.getFullName(),
-                u.getEmail(),
-                u.getRole(),
-                u.isActive(),
-                u.getCreatedAt()
-            ))
+        return userRepository.findByRoleIn(List.of(Role.ROLE_OPERATOR, Role.ROLE_ADMIN)).stream()
+            .map(this::toStaffResponse)
             .collect(Collectors.toList());
+    }
+
+    @Transactional
+    public StaffResponse updateStaffStatus(UUID staffId, boolean active) {
+        User target = userRepository.findById(staffId)
+            .orElseThrow(() -> new ResourceNotFoundException("Staff account not found with ID: " + staffId));
+
+        if (target.getRole() != Role.ROLE_OPERATOR && target.getRole() != Role.ROLE_ADMIN) {
+            throw new InvalidRequestException("Only staff accounts (ROLE_OPERATOR or ROLE_ADMIN) can be modified here");
+        }
+
+        UUID currentUserId = currentUserService.getCurrentUserId();
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        String currentPrincipalName = authentication != null ? authentication.getName() : null;
+        boolean isSelfTarget = (currentUserId != null && currentUserId.equals(target.getId()))
+            || (currentPrincipalName != null && target.getEmail() != null
+                && currentPrincipalName.trim().equalsIgnoreCase(target.getEmail().trim()));
+        if (!active && isSelfTarget) {
+            throw new InvalidRequestException("Administrators cannot deactivate their own active account");
+        }
+
+        target.setActive(active);
+        User saved = userRepository.save(target);
+        return toStaffResponse(saved);
+    }
+
+    private StaffResponse toStaffResponse(User u) {
+        return new StaffResponse(
+            u.getId(),
+            u.getFullName(),
+            u.getEmail(),
+            u.getRole(),
+            u.isActive(),
+            u.getCreatedAt()
+        );
     }
 }

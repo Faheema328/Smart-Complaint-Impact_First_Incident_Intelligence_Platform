@@ -65,7 +65,11 @@ public class EntityMapper {
             report.getUpdatedAt()
         );
         if (report.getIncident() != null) {
-            reportResponse.setIncidentDisplayId(report.getIncident().getDisplayId());
+            Incident linkedIncident = report.getIncident();
+            reportResponse.setIncidentDisplayId(linkedIncident.getDisplayId());
+            reportResponse.setIncidentStatus(linkedIncident.getCurrentStatus());
+            reportResponse.setPriorityScore(linkedIncident.getCurrentPriorityScore());
+            reportResponse.setPriorityLevel(linkedIncident.getPriorityLevel());
         }
         return reportResponse;
     }

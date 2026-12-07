@@ -40,11 +40,20 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, className = ''
           {normalized}
         </span>
       );
+    case 'SUBMITTED':
+    case 'PENDING_TRIAGE':
+      return (
+        <span className={`ops-badge ops-badge-default ${className}`}>
+          <span className="ops-status-dot dot-default" />
+          AWAITING TRIAGE
+        </span>
+      );
+    case 'DISMISSED':
     case 'DUPLICATE':
       return (
         <span className={`ops-badge ops-badge-duplicate ${className}`}>
           <span className="ops-status-dot dot-duplicate" />
-          DUPLICATE
+          {normalized}
         </span>
       );
     default:

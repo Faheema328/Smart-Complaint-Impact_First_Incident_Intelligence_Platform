@@ -46,6 +46,16 @@ class JwtServiceTests {
     }
 
     @Test
+    @DisplayName("Deactivated Account — Valid signed JWT is rejected when user account is disabled")
+    void testDeactivatedUserTokenRejected() {
+        String token = jwtService.generateToken(testUser);
+        testUser.setActive(false);
+        CustomUserDetails disabledUser = new CustomUserDetails(testUser);
+
+        assertThat(jwtService.validateToken(token, disabledUser)).isFalse();
+    }
+
+    @Test
     @DisplayName("Expired JWT — Returns false for token with negative expiration time")
     void testExpiredToken() {
         JwtService shortLivedJwtService = new JwtService(secret, -1000L); // Expired 1 second ago

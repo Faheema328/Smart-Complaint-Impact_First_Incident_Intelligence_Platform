@@ -94,6 +94,9 @@ public class JwtService {
 
     public boolean validateToken(String token, UserDetails userDetails) {
         try {
+            if (userDetails == null || !userDetails.isEnabled()) {
+                return false;
+            }
             final String userEmail = extractEmail(token);
             return (userEmail.equals(userDetails.getUsername()) && !isTokenExpired(token));
         } catch (JwtException | IllegalArgumentException e) {

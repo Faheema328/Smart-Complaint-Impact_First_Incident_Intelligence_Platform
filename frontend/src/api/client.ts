@@ -1,6 +1,7 @@
 import axios from 'axios';
 import {
   AuthResponse, LoginPayload, RegisterPayload, IncidentSummaryResponse,
+  CitizenTrackedReport,
   IncidentDetailResponse, CreateReportPayload, AssignIncidentPayload,
   UpdateStatusPayload, HeapQueueNodeResponse, HealthCheckResponse,
   StaffUserResponse, CreateStaffPayload, OperationsAnalyticsResponse,
@@ -8,11 +9,16 @@ import {
   ImpactRippleResponse, ResolutionRecordResponse, StatusHistoryResponse,
   AuditLogResponse, NotificationItem, IncidentAttachment, CommentItem
 } from '../types';
+import { normalizeCitizenReport } from '../utils/citizenTracking';
+import { parseApiError } from '../utils/apiError';
+
+export { parseApiError };
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string) || '/api';
 
 const client = axios.create({
   baseURL: API_BASE_URL,
+  timeout: 60000,
   headers: {
     'Content-Type': 'application/json'
   }
@@ -40,58 +46,6 @@ client.interceptors.response.use(
     return Promise.reject(error);
   }
 );
-
-export const parseApiError = (err: any): string => {
-  if (err?.response?.status === 401) {
-    return 'Authentication failed. Please check your credentials or log in again.';
-  }
-  if (err?.response?.status === 403) {
-    return 'Access denied. You do not have permission to perform this action.';
-  }
-  if (err?.code === 'ERR_NETWORK' || err?.message?.includes('Network Error')) {
-    return 'Unable to connect to the server. Please check your network connection.';
-  }
-
-  // Check for error details array in backend ApiErrorResponse
-  const errorObj = err?.response?.data?.error;
-  if (errorObj && typeof errorObj === 'object') {
-    if (Array.isArray(errorObj.details) && errorObj.details.length > 0) {
-      const cleanDetails = errorObj.details
-        .filter((d: any) => typeof d === 'string' && !d.includes('Exception') && !d.includes('at com.') && !d.includes('org.springframework'))
-        .map((d: any) => String(d).trim());
-      if (cleanDetails.length > 0) {
-        return cleanDetails.join('; ');
-      }
-    }
-    if (typeof errorObj.message === 'string' && errorObj.message.trim().length > 0) {
-      return errorObj.message;
-    }
-  }
-
-  // Check top-level details array
-  if (Array.isArray(err?.response?.data?.details) && err.response.data.details.length > 0) {
-    const clean = err.response.data.details
-      .filter((d: any) => typeof d === 'string' && !d.includes('Exception') && !d.includes('at com.') && !d.includes('org.springframework'))
-      .map((d: any) => String(d).trim());
-    if (clean.length > 0) {
-      return clean.join('; ');
-    }
-  }
-
-  // Check top-level message or error string
-  if (typeof err?.response?.data?.message === 'string' && err.response.data.message.trim().length > 0) {
-    return err.response.data.message;
-  }
-  if (typeof err?.response?.data?.error === 'string' && err.response.data.error.trim().length > 0) {
-    return err.response.data.error;
-  }
-
-  if (typeof err?.message === 'string' && !err.message.includes('Request failed with status code') && err.message.trim().length > 0) {
-    return err.message;
-  }
-
-  return 'An unexpected error occurred. Please verify your inputs and try again.';
-};
 
 export const authApi = {
   login: async (credentials: LoginPayload): Promise<AuthResponse> => {
@@ -277,10 +231,10 @@ export const workflowApi = {
     });
   },
   // Correct path: GET /v1/operator/workload  (OperatorWorkloadController)
-  getOperatorWorkload: async (): Promise<OperatorWorkloadResponse[]> => {
+  getOperatorWorkload: async (): Promise<OperatorWorkloadResponse> => {
     const res = await client.get('/v1/operator/workload');
     const body = res.data;
-    return Array.isArray(body) ? body : (body?.data ?? []);
+    return body?.data ?? body;
   },
   // Correct path: GET /v1/incidents/{id}/status-history (IncidentWorkflowController)
   getIncidentStatusHistory: async (incidentId: string | number): Promise<StatusHistoryResponse[]> => {
@@ -342,6 +296,22 @@ export const staffApi = {
       isActive: s.active ?? true,
       createdAt: s.createdAt,
       activeAssignmentsCount: 0
+    } as StaffUserResponse;
+  },
+
+  updateStaffStatus: async (staffId: string | number, active: boolean): Promise<StaffUserResponse> => {
+    const res = await client.patch(`/v1/admin/staff/${staffId}/status`, { active });
+    const body = res.data;
+    const s = body?.data ?? body;
+    return {
+      id: s.id,
+      fullName: s.name ?? s.fullName ?? '',
+      username: s.name ?? s.username ?? s.email ?? '',
+      email: s.email,
+      roles: s.role ? [s.role] : [],
+      isActive: s.active ?? s.isActive ?? active,
+      createdAt: s.createdAt,
+      activeAssignmentsCount: s.activeAssignmentsCount ?? 0
     } as StaffUserResponse;
   }
 };
@@ -437,30 +407,13 @@ export const analyticsApi = {
 // Normalises ReportResponse -> IncidentSummaryResponse shape so CitizenReportView
 // does not need its own type mapping.
 export const reportApi = {
-  getMyReports: async (): Promise<IncidentSummaryResponse[]> => {
+  getMyReports: async (): Promise<CitizenTrackedReport[]> => {
     const res = await client.get('/v1/reports', { params: { page: 0, size: 100 } });
     const body = res.data;
-    // Backend returns ApiResponse<Page<ReportResponse>> → body.data = page object
+    // Backend returns ApiResponse<Page<ReportResponse>> or ApiResponse<List<ReportResponse>>
     const page = body?.data ?? body;
     const items: any[] = Array.isArray(page) ? page : (page?.content ?? []);
-    // Normalise ReportResponse fields -> IncidentSummaryResponse shape
-    return items.map((r: any) => ({
-      id: r.incidentId ?? r.id,
-      displayId: r.incidentDisplayId ?? r.displayId,
-      title: r.title,
-      description: r.description,
-      categoryName: r.category?.name ?? r.categoryName ?? 'N/A',
-      locationName: r.location?.name ?? r.locationName ?? 'N/A',
-      currentStatus: r.status ?? r.currentStatus ?? 'NEW',
-      status: r.status ?? r.currentStatus ?? 'NEW',
-      priorityScore: r.priorityScore ?? 0,
-      priorityLevel: r.priorityLevel ?? 'LOW',
-      totalAffectedPopulation: r.estimatedAffectedPeople ?? r.totalAffectedPopulation ?? 0,
-      reportCount: 1,
-      createdAt: r.createdAt,
-      updatedAt: r.updatedAt,
-      resolutionNotes: r.resolutionNotes ?? null
-    } as IncidentSummaryResponse));
+    return items.map(normalizeCitizenReport);
   }
 };
 

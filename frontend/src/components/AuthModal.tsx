@@ -1,7 +1,40 @@
 import React, { useState } from 'react';
 import { authApi, parseApiError } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { REGISTRATION_RULES, validateAndBuildRegistrationPayload } from '../utils/authValidation';
 import { X, Lock, LogIn, UserPlus, RefreshCw, ShieldAlert, AlertTriangle, Eye, EyeOff } from 'lucide-react';
+
+interface PasswordVisibilityButtonProps {
+  visible: boolean;
+  onToggle: () => void;
+}
+
+const PasswordVisibilityButton: React.FC<PasswordVisibilityButtonProps> = ({ visible, onToggle }) => (
+  <button
+    type="button"
+    onClick={onToggle}
+    aria-label={visible ? 'Hide password' : 'Show password'}
+    aria-pressed={visible}
+    title={visible ? 'Hide password' : 'Show password'}
+    style={{
+      position: 'absolute',
+      right: '0.5rem',
+      top: '50%',
+      transform: 'translateY(-50%)',
+      background: 'none',
+      border: 'none',
+      color: 'var(--text-muted)',
+      cursor: 'pointer',
+      padding: '0.375rem',
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: '0.25rem'
+    }}
+  >
+    {visible ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+  </button>
+);
 
 interface AuthModalProps {
   initialMode?: 'login' | 'register' | 'admin';
@@ -22,7 +55,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode = 'login', onC
   
   // Registration Fields
   const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,27 +95,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode = 'login', onC
         onClose();
       } else {
         // Citizen Registration Flow
-        if (password !== confirmPassword) {
-          setError('Passwords do not match. Please re-enter your password.');
-          setIsLoading(false);
-          return;
-        }
-
-        const cleanName = name.trim();
-        if (!cleanName) {
-          setError('Please enter your name.');
-          setIsLoading(false);
-          return;
-        }
-
-        const derivedEmail = cleanName.toLowerCase().replace(/[^a-z0-9]/g, '') + '@campus.edu';
-
-        const res = await authApi.register({
-          fullName: cleanName,
-          email: derivedEmail,
-          username: derivedEmail,
-          password: password
+        const validation = validateAndBuildRegistrationPayload({
+          fullName: name,
+          email,
+          password,
+          confirmPassword
         });
+
+        if (!validation.valid || !validation.payload) {
+          setError(validation.error || 'Please verify your registration details.');
+          setIsLoading(false);
+          return;
+        }
+
+        const res = await authApi.register(validation.payload);
 
         const tokenVal = res?.token || res?.accessToken;
         if (!res || !tokenVal) {
@@ -172,7 +200,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode = 'login', onC
           }}>
             <button
               type="button"
-              onClick={() => { setActiveTab('login'); setShowPassword(false); setError(null); }}
+              onClick={() => { setActiveTab('login'); setShowPassword(false); setShowConfirmPassword(false); setError(null); }}
               style={{
                 flex: 1,
                 padding: '0.5rem',
@@ -189,7 +217,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode = 'login', onC
             </button>
             <button
               type="button"
-              onClick={() => { setActiveTab('register'); setShowPassword(false); setError(null); }}
+              onClick={() => { setActiveTab('register'); setShowPassword(false); setShowConfirmPassword(false); setError(null); }}
               style={{
                 flex: 1,
                 padding: '0.5rem',
@@ -306,78 +334,103 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode = 'login', onC
                     style={{ width: '100%', padding: '0.625rem 2.5rem 0.625rem 0.875rem', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', borderRadius: '0.375rem', color: 'var(--text-main)', fontSize: '0.875rem', outline: 'none' }}
                     required
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    aria-pressed={showPassword}
-                    title={showPassword ? 'Hide password' : 'Show password'}
-                    style={{
-                      position: 'absolute',
-                      right: '0.5rem',
-                      top: '50%',
-                      transform: 'translateY(-50%)',
-                      background: 'none',
-                      border: 'none',
-                      color: 'var(--text-muted)',
-                      cursor: 'pointer',
-                      padding: '0.375rem',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      borderRadius: '0.25rem'
-                    }}
-                  >
-                    {showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
-                  </button>
+                  <PasswordVisibilityButton
+                    visible={showPassword}
+                    onToggle={() => setShowPassword((prev) => !prev)}
+                  />
                 </div>
               </div>
             </>
           ) : (
             <>
               <div>
-                <label className="form-label" style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.375rem' }}>
-                  Name
+                <label htmlFor="register-full-name" className="form-label" style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.375rem' }}>
+                  Full Name
                 </label>
                 <input
+                  id="register-full-name"
                   type="text"
-                  placeholder="Enter your name"
+                  placeholder="Enter your full name"
                   value={name}
                   onChange={(e) => { setName(e.target.value); if (error) setError(null); }}
                   className="form-control"
                   style={{ width: '100%', padding: '0.625rem 0.875rem', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', borderRadius: '0.375rem', color: 'var(--text-main)', fontSize: '0.875rem', outline: 'none' }}
+                  minLength={REGISTRATION_RULES.FULL_NAME_MIN_LENGTH}
+                  maxLength={REGISTRATION_RULES.FULL_NAME_MAX_LENGTH}
+                  autoComplete="name"
                   required
                 />
               </div>
 
               <div>
-                <label className="form-label" style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.375rem' }}>
+                <label htmlFor="register-email" className="form-label" style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.375rem' }}>
+                  Email Address
+                </label>
+                <input
+                  id="register-email"
+                  type="email"
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(e) => { setEmail(e.target.value); if (error) setError(null); }}
+                  className="form-control"
+                  style={{ width: '100%', padding: '0.625rem 0.875rem', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', borderRadius: '0.375rem', color: 'var(--text-main)', fontSize: '0.875rem', outline: 'none' }}
+                  maxLength={REGISTRATION_RULES.EMAIL_MAX_LENGTH}
+                  autoComplete="email"
+                  required
+                />
+              </div>
+
+              <div>
+                <label htmlFor="register-password" className="form-label" style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.375rem' }}>
                   Password
                 </label>
-                <input
-                  type="password"
-                  placeholder="Create a password"
-                  value={password}
-                  onChange={(e) => { setPassword(e.target.value); if (error) setError(null); }}
-                  className="form-control"
-                  style={{ width: '100%', padding: '0.625rem 0.875rem', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', borderRadius: '0.375rem', color: 'var(--text-main)', fontSize: '0.875rem', outline: 'none' }}
-                  required
-                />
+                <div style={{ position: 'relative', width: '100%' }}>
+                  <input
+                    id="register-password"
+                    type={showPassword ? 'text' : 'password'}
+                    placeholder="Create a password (6–100 characters)"
+                    value={password}
+                    onChange={(e) => { setPassword(e.target.value); if (error) setError(null); }}
+                    className="form-control"
+                    style={{ width: '100%', padding: '0.625rem 2.5rem 0.625rem 0.875rem', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', borderRadius: '0.375rem', color: 'var(--text-main)', fontSize: '0.875rem', outline: 'none' }}
+                    minLength={REGISTRATION_RULES.PASSWORD_MIN_LENGTH}
+                    maxLength={REGISTRATION_RULES.PASSWORD_MAX_LENGTH}
+                    autoComplete="new-password"
+                    required
+                  />
+                  <PasswordVisibilityButton
+                    visible={showPassword}
+                    onToggle={() => setShowPassword((prev) => !prev)}
+                  />
+                </div>
+                <p style={{ margin: '0.3rem 0 0', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                  Must be 6–100 characters. Use this email and password to sign in later.
+                </p>
               </div>
 
               <div>
-                <label className="form-label" style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.375rem' }}>
+                <label htmlFor="register-confirm-password" className="form-label" style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.375rem' }}>
                   Confirm Password
                 </label>
-                <input
-                  type="password"
-                  placeholder="Confirm your password"
-                  value={confirmPassword}
-                  onChange={(e) => { setConfirmPassword(e.target.value); if (error) setError(null); }}
-                  className="form-control"
-                  style={{ width: '100%', padding: '0.625rem 0.875rem', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', borderRadius: '0.375rem', color: 'var(--text-main)', fontSize: '0.875rem', outline: 'none' }}
-                  required
-                />
+                <div style={{ position: 'relative', width: '100%' }}>
+                  <input
+                    id="register-confirm-password"
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    placeholder="Confirm your password"
+                    value={confirmPassword}
+                    onChange={(e) => { setConfirmPassword(e.target.value); if (error) setError(null); }}
+                    className="form-control"
+                    style={{ width: '100%', padding: '0.625rem 2.5rem 0.625rem 0.875rem', backgroundColor: 'var(--bg-tertiary)', border: '1px solid var(--border-color)', borderRadius: '0.375rem', color: 'var(--text-main)', fontSize: '0.875rem', outline: 'none' }}
+                    minLength={REGISTRATION_RULES.PASSWORD_MIN_LENGTH}
+                    maxLength={REGISTRATION_RULES.PASSWORD_MAX_LENGTH}
+                    autoComplete="new-password"
+                    required
+                  />
+                  <PasswordVisibilityButton
+                    visible={showConfirmPassword}
+                    onToggle={() => setShowConfirmPassword((prev) => !prev)}
+                  />
+                </div>
               </div>
             </>
           )}

@@ -1,5 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Incident, IncidentDetailResponse, StatusHistoryResponse, CommentItem, IncidentAttachment } from '../../types';
+import { IncidentDetailResponse, StatusHistoryResponse, CommentItem, IncidentAttachment } from '../../types';
+import {
+  isLinkedReportTarget,
+  resolveDrawerPriority,
+  TrackableReportItem
+} from '../../utils/citizenTracking';
 import {
   X,
   MapPin,
@@ -35,13 +40,14 @@ import { incidentApi, workflowApi, communicationApi, attachmentApi, parseApiErro
 import { useAuth } from '../../context/AuthContext';
 
 interface Props {
-  incident?: Incident | null;
-  report?: Incident | null;
+  incident?: TrackableReportItem | null;
+  report?: TrackableReportItem | null;
   onClose: () => void;
 }
 
 export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose }) => {
   const target = incident || report;
+  const isLinkedIncident = isLinkedReportTarget(target);
   const { user } = useAuth();
 
   const [detail, setDetail] = useState<IncidentDetailResponse | null>(null);
@@ -92,7 +98,13 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
 
   // Fetch lifecycle status history and incident details
   const fetchLifecycleHistory = async () => {
-    if (!target?.id) return;
+    if (!target?.id || !isLinkedIncident) {
+      setDetail(null);
+      setStatusHistory([]);
+      setHistoryError(null);
+      setIsLoadingHistory(false);
+      return;
+    }
     setIsLoadingHistory(true);
     setHistoryError(null);
     try {
@@ -118,7 +130,12 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
 
   // Fetch comments for communication thread
   const fetchComments = async () => {
-    if (!target?.id) return;
+    if (!target?.id || !isLinkedIncident) {
+      setComments([]);
+      setCommentError(null);
+      setIsLoadingComments(false);
+      return;
+    }
     setIsLoadingComments(true);
     setCommentError(null);
     try {
@@ -136,7 +153,7 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const content = newMessage.trim();
-    if (!content || !target?.id || isSending) return;
+    if (!content || !target?.id || !isLinkedIncident || isSending) return;
 
     setIsSending(true);
     setSendError(null);
@@ -163,7 +180,12 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
 
   // Fetch attachments
   const fetchAttachments = async () => {
-    if (!target?.id) return;
+    if (!target?.id || !isLinkedIncident) {
+      setAttachments([]);
+      setAttachmentError(null);
+      setIsLoadingAttachments(false);
+      return;
+    }
     setIsLoadingAttachments(true);
     setAttachmentError(null);
     try {
@@ -238,7 +260,7 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
 
   const handleUpload = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!selectedFile || !target?.id || isUploading) return;
+    if (!selectedFile || !target?.id || !isLinkedIncident || isUploading) return;
 
     setIsUploading(true);
     setUploadError(null);
@@ -351,14 +373,19 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
     fetchLifecycleHistory();
     fetchComments();
     fetchAttachments();
-  }, [target?.id]);
+  }, [target?.id, isLinkedIncident]);
 
   if (!target) return null;
 
-  const score = (target as any).currentPriorityScore ?? target.priorityScore ?? 0;
-  const level = (target.priorityLevel || 'LOW').toUpperCase();
+  const drawerPriority = resolveDrawerPriority(detail, target);
+  const score = drawerPriority.score;
+  const level = drawerPriority.level;
+  const isPriorityPending = drawerPriority.pending;
 
-  const getLevelColor = (lvl: string) => {
+  const getLevelColor = (lvl: string | null) => {
+    if (!lvl) {
+      return { primary: '#94A3B8', bg: 'rgba(148, 163, 184, 0.12)', border: 'rgba(148, 163, 184, 0.3)', glow: 'rgba(148, 163, 184, 0.12)' };
+    }
     switch (lvl) {
       case 'CRITICAL':
         return { primary: '#FB7185', bg: 'rgba(251, 113, 133, 0.12)', border: 'rgba(251, 113, 133, 0.35)', glow: 'rgba(251, 113, 133, 0.25)' };
@@ -372,15 +399,19 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
     }
   };
 
-  const levelColor = getLevelColor(level);
+  const levelColor = getLevelColor(isPriorityPending ? null : level);
 
   // SVG Circular Gauge calculation
   const radius = 32;
   const circumference = 2 * Math.PI * radius;
-  const clampedScore = Math.max(0, Math.min(100, score));
-  const strokeDashoffset = circumference - (clampedScore / 100) * circumference;
+  const clampedScore = score !== null ? Math.max(0, Math.min(100, score)) : 0;
+  const strokeDashoffset = isPriorityPending || score === null
+    ? circumference
+    : circumference - (clampedScore / 100) * circumference;
 
-  const effectiveStatus = (detail?.currentStatus || detail?.status || target.currentStatus || target.status || 'REPORTED').toUpperCase();
+  const effectiveStatus = isLinkedIncident
+    ? (detail?.currentStatus || detail?.status || target.currentStatus || target.status || 'REPORTED').toUpperCase()
+    : (target.currentStatus || target.status || 'SUBMITTED').toUpperCase();
   const currentStatus = effectiveStatus;
 
   const STAGES = [
@@ -504,7 +535,7 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
           <div style={{ minWidth: 0, flex: 1, marginRight: '1rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.2rem' }}>
               <span className="th-badge th-badge-cyan" style={{ fontSize: '0.6875rem' }}>
-                INCIDENT DOSSIER
+                {isLinkedIncident ? 'INCIDENT DOSSIER' : 'REPORT DOSSIER'}
               </span>
               <span className="ops-id-badge">
                 {formatIncidentId(target)}
@@ -614,7 +645,7 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
                     color: levelColor.primary
                   }}
                 >
-                  {level}
+                  {isPriorityPending ? 'NOT PRIORITIZED' : level}
                 </span>
               </div>
 
@@ -637,10 +668,10 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
                   </svg>
                   <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
                     <span style={{ fontSize: '1.15rem', fontWeight: 800, fontFamily: 'var(--font-mono)', color: 'var(--text-main)', lineHeight: 1 }}>
-                      {score.toFixed(1)}
+                      {isPriorityPending || score === null ? '--' : score.toFixed(1)}
                     </span>
                     <span style={{ fontSize: '0.55rem', fontWeight: 700, color: levelColor.primary, marginTop: '0.15rem' }}>
-                      {level}
+                      {isPriorityPending ? 'PENDING' : level}
                     </span>
                   </div>
                 </div>
@@ -648,10 +679,12 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
                 {/* Scorecard context */}
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--text-main)' }}>
-                    Smart Priority Routing
+                    {isPriorityPending ? 'Awaiting Incident Prioritization' : 'Smart Priority Routing'}
                   </div>
                   <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.2rem', lineHeight: 1.4 }}>
-                    Computed dynamically based on category urgency, estimated affected population, and university facility context.
+                    {isPriorityPending
+                      ? 'This report has not been linked to an incident yet. Priority evaluation will populate once triaged.'
+                      : 'Computed dynamically based on category urgency, estimated affected population, and university facility context.'}
                   </div>
                 </div>
               </div>
@@ -691,7 +724,8 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
                 </div>
               </div>
 
-              {/* 5-STAGE PROGRESSION STEPPER */}
+              {/* 5-STAGE PROGRESSION STEPPER (shown when linked to an incident) */}
+              {isLinkedIncident && (
               <div
                 style={{
                   display: 'flex',
@@ -797,9 +831,32 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
                   );
                 })}
               </div>
+              )}
 
               {/* TIMELINE STATE HANDLING */}
-              {isLoadingHistory ? (
+              {!isLinkedIncident ? (
+                <div
+                  style={{
+                    padding: '0.75rem 0.9rem',
+                    borderRadius: '8px',
+                    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+                    border: '1px dashed rgba(255, 255, 255, 0.12)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.45rem'
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
+                    <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                      Report Submitted — Awaiting Incident Triage
+                    </span>
+                    <StatusBadge status={effectiveStatus} />
+                  </div>
+                  <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                    This report has not been linked to an incident yet. Operational lifecycle milestones will appear once clustered or triaged into an incident.
+                  </p>
+                </div>
+              ) : isLoadingHistory ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', padding: '0.5rem 0' }}>
                   <div className="animate-pulse" style={{ height: '38px', backgroundColor: 'rgba(255, 255, 255, 0.04)', borderRadius: '6px' }} />
                   <div className="animate-pulse" style={{ height: '38px', backgroundColor: 'rgba(255, 255, 255, 0.04)', borderRadius: '6px' }} />
@@ -1030,7 +1087,11 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
                   {target.reportCount ?? 1} {target.reportCount === 1 ? 'Report' : 'Reports'}
                 </div>
                 <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '0.1rem' }}>
-                  {(target.reportCount && target.reportCount > 1) ? 'Grouped correlation' : 'Distinct incident'}
+                  {!isLinkedIncident
+                    ? 'Awaiting incident link'
+                    : (target.reportCount && target.reportCount > 1)
+                    ? 'Grouped correlation'
+                    : 'Distinct incident'}
                 </div>
               </div>
             </div>
@@ -1097,7 +1158,7 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
             </div>
 
             {/* Official Resolution Summary & Root Cause Card (if resolved or notes present) */}
-            {(finalResolutionSummary || effectiveStatus === 'RESOLVED' || effectiveStatus === 'CLOSED') && (
+            {isLinkedIncident && (finalResolutionSummary || effectiveStatus === 'RESOLVED' || effectiveStatus === 'CLOSED') && (
               <div
                 className="card"
                 style={{
@@ -1209,6 +1270,22 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
                 Upload photos, logs, or documents supporting this complaint. Supported formats: JPG, PNG, WEBP, GIF, PDF, TXT (Max 10MB per file).
               </div>
 
+              {!isLinkedIncident ? (
+                <div
+                  style={{
+                    padding: '0.85rem 1rem',
+                    borderRadius: '8px',
+                    backgroundColor: 'rgba(255, 255, 255, 0.02)',
+                    border: '1px dashed rgba(255, 255, 255, 0.1)',
+                    fontSize: '0.75rem',
+                    color: 'var(--text-muted)',
+                    textAlign: 'center'
+                  }}
+                >
+                  Evidence uploads unlock once this report is linked to an incident.
+                </div>
+              ) : (
+              <>
               {/* Upload Input & Selector Box */}
               <form
                 onSubmit={handleUpload}
@@ -1537,6 +1614,8 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
                   })
                 )}
               </div>
+              </>
+              )}
             </div>
 
             {/* INCIDENT COMMUNICATION THREAD */}
@@ -1580,6 +1659,22 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
                 Direct communication channel with DACE Campus Operations &amp; Facilities team. Messages are visible to the assigned technician and incident responders.
               </div>
 
+              {!isLinkedIncident ? (
+                <div
+                  style={{
+                    padding: '0.85rem 1rem',
+                    borderRadius: '8px',
+                    backgroundColor: 'rgba(255, 255, 255, 0.02)',
+                    border: '1px dashed rgba(255, 255, 255, 0.1)',
+                    fontSize: '0.75rem',
+                    color: 'var(--text-muted)',
+                    textAlign: 'center'
+                  }}
+                >
+                  Incident communication opens once this report is linked to an incident.
+                </div>
+              ) : (
+              <>
               {/* MESSAGE STREAM */}
               <div
                 id="drawer-message-stream"
@@ -1851,6 +1946,8 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
                   </button>
                 </div>
               </form>
+              </>
+              )}
             </div>
           </div>
         </div>
