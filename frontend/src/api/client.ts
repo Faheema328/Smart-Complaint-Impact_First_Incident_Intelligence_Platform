@@ -7,9 +7,11 @@ import {
   StaffUserResponse, CreateStaffPayload, OperationsAnalyticsResponse,
   OperatorWorkloadResponse, CategoryResponse, LocationResponse,
   ImpactRippleResponse, ResolutionRecordResponse, StatusHistoryResponse,
-  AuditLogResponse, NotificationItem, IncidentAttachment, CommentItem
+  AuditLogResponse, NotificationItem, IncidentAttachment, CommentItem,
+  IncidentQueryParams, PaginatedResponse, ReportQueryParams
 } from '../types';
 import { normalizeCitizenReport } from '../utils/citizenTracking';
+import { buildIncidentQueryParams, buildReportQueryParams, normalizePageMetadata } from '../utils/pagination';
 import { parseApiError } from '../utils/apiError';
 
 export { parseApiError };
@@ -71,36 +73,61 @@ export const authApi = {
   }
 };
 
+function mapIncidentSummary(inc: any): IncidentSummaryResponse {
+  return {
+    id: inc.id,
+    displayId: inc.displayId,
+    title: inc.title,
+    description: inc.description,
+    priorityScore: inc.currentPriorityScore ?? inc.priorityScore ?? 0,
+    priorityLevel: inc.priorityLevel ?? 'LOW',
+    currentStatus: inc.currentStatus ?? inc.status ?? 'REPORTED',
+    status: inc.currentStatus ?? inc.status ?? 'REPORTED',
+    categoryName: inc.category?.name ?? inc.categoryName ?? 'Uncategorized',
+    category: inc.category?.name ?? inc.categoryName ?? inc.category,
+    locationName: inc.location?.name ?? inc.locationName ?? 'Unspecified',
+    location: inc.location,
+    totalAffectedPopulation: inc.totalAffectedPopulation ?? 0,
+    reportCount: inc.reportCount ?? 1,
+    createdAt: inc.createdAt ?? inc.firstReportedAt,
+    updatedAt: inc.updatedAt ?? inc.lastUpdatedAt,
+    assignedUser: inc.assignedUser ?? null,
+    assignedOperatorName: inc.assignedUser?.fullName ?? inc.assignedUser?.name ?? inc.assignedOperatorName,
+    citizen: inc.citizen ?? null,
+    citizenName: inc.citizen?.fullName ?? inc.citizenName,
+    resolutionNotes: inc.resolutionNotes
+  };
+}
+
 export const incidentApi = {
-  getIncidents: async (params?: { page?: number; size?: number }): Promise<{ data: IncidentSummaryResponse[] }> => {
-    const res = await client.get('/v1/incidents', { params });
-    // Backend wraps response in ApiResponse { data: [...] }
+  getIncidents: async (params?: IncidentQueryParams): Promise<PaginatedResponse<IncidentSummaryResponse>> => {
+    const queryParams = buildIncidentQueryParams(params);
+    const res = await client.get('/v1/incidents', { params: queryParams });
+    // Backend wraps response in ApiResponse { data: [...], page: { page, size, totalElements, totalPages } }
     const body = res.data;
     const rawItems: any[] = Array.isArray(body) ? body : (body?.data ?? []);
-    const items: IncidentSummaryResponse[] = rawItems.map((inc: any) => ({
-      id: inc.id,
-      displayId: inc.displayId,
-      title: inc.title,
-      description: inc.description,
-      priorityScore: inc.currentPriorityScore ?? inc.priorityScore ?? 0,
-      priorityLevel: inc.priorityLevel ?? 'LOW',
-      currentStatus: inc.currentStatus ?? inc.status ?? 'REPORTED',
-      status: inc.currentStatus ?? inc.status ?? 'REPORTED',
-      categoryName: inc.category?.name ?? inc.categoryName ?? 'Uncategorized',
-      category: inc.category?.name ?? inc.categoryName ?? inc.category,
-      locationName: inc.location?.name ?? inc.locationName ?? 'Unspecified',
-      location: inc.location,
-      totalAffectedPopulation: inc.totalAffectedPopulation ?? 0,
-      reportCount: inc.reportCount ?? 1,
-      createdAt: inc.createdAt ?? inc.firstReportedAt,
-      updatedAt: inc.updatedAt ?? inc.lastUpdatedAt,
-      assignedUser: inc.assignedUser ?? null,
-      assignedOperatorName: inc.assignedUser?.fullName ?? inc.assignedUser?.name ?? inc.assignedOperatorName,
-      citizen: inc.citizen ?? null,
-      citizenName: inc.citizen?.fullName ?? inc.citizenName,
-      resolutionNotes: inc.resolutionNotes
-    }));
-    return { data: items };
+    const items: IncidentSummaryResponse[] = rawItems.map(mapIncidentSummary);
+    const pageMeta = normalizePageMetadata(
+      body?.page,
+      items.length,
+      Number(queryParams.page ?? 0),
+      Number(queryParams.size ?? 10)
+    );
+    return { data: items, page: pageMeta };
+  },
+  fetchAllIncidentPages: async (
+    params?: Omit<IncidentQueryParams, 'page' | 'size'>,
+    pageSize: number = 50
+  ): Promise<IncidentSummaryResponse[]> => {
+    const safePageSize = Math.min(Math.max(1, Math.floor(pageSize)), 100);
+    const first = await incidentApi.getIncidents({ ...params, page: 0, size: safePageSize });
+    const allItems: IncidentSummaryResponse[] = [...first.data];
+    const totalPages = Math.max(1, first.page.totalPages);
+    for (let nextPage = 1; nextPage < totalPages; nextPage += 1) {
+      const next = await incidentApi.getIncidents({ ...params, page: nextPage, size: safePageSize });
+      allItems.push(...next.data);
+    }
+    return allItems;
   },
   getIncidentById: async (id: number | string): Promise<IncidentDetailResponse> => {
     const res = await client.get(`/v1/incidents/${id}`);
@@ -234,7 +261,14 @@ export const workflowApi = {
   getOperatorWorkload: async (): Promise<OperatorWorkloadResponse> => {
     const res = await client.get('/v1/operator/workload');
     const body = res.data;
-    return body?.data ?? body;
+    const raw = (body?.data ?? body) as OperatorWorkloadResponse;
+    if (raw && Array.isArray(raw.assignedIncidents)) {
+      return {
+        ...raw,
+        assignedIncidents: raw.assignedIncidents.map(mapIncidentSummary)
+      };
+    }
+    return raw;
   },
   // Correct path: GET /v1/incidents/{id}/status-history (IncidentWorkflowController)
   getIncidentStatusHistory: async (incidentId: string | number): Promise<StatusHistoryResponse[]> => {
@@ -407,13 +441,35 @@ export const analyticsApi = {
 // Normalises ReportResponse -> IncidentSummaryResponse shape so CitizenReportView
 // does not need its own type mapping.
 export const reportApi = {
-  getMyReports: async (): Promise<CitizenTrackedReport[]> => {
-    const res = await client.get('/v1/reports', { params: { page: 0, size: 100 } });
+  getMyReports: async (params?: ReportQueryParams): Promise<PaginatedResponse<CitizenTrackedReport>> => {
+    const queryParams = buildReportQueryParams(params);
+    const res = await client.get('/v1/reports', { params: queryParams });
     const body = res.data;
-    // Backend returns ApiResponse<Page<ReportResponse>> or ApiResponse<List<ReportResponse>>
-    const page = body?.data ?? body;
-    const items: any[] = Array.isArray(page) ? page : (page?.content ?? []);
-    return items.map(normalizeCitizenReport);
+    // Backend returns ApiResponse<List<ReportResponse>> + ApiResponse.page (or Spring Page)
+    const payload = body?.data ?? body;
+    const items: any[] = Array.isArray(payload) ? payload : (payload?.content ?? []);
+    const normalizedItems = items.map(normalizeCitizenReport);
+    const pageMeta = normalizePageMetadata(
+      body?.page ?? (!Array.isArray(payload) ? payload : undefined),
+      normalizedItems.length,
+      Number(queryParams.page ?? 0),
+      Number(queryParams.size ?? 10)
+    );
+    return { data: normalizedItems, page: pageMeta };
+  },
+  fetchAllMyReports: async (
+    params?: Omit<ReportQueryParams, 'page' | 'size'>,
+    pageSize: number = 50
+  ): Promise<CitizenTrackedReport[]> => {
+    const safePageSize = Math.min(Math.max(1, Math.floor(pageSize)), 100);
+    const first = await reportApi.getMyReports({ ...params, page: 0, size: safePageSize });
+    const allItems: CitizenTrackedReport[] = [...first.data];
+    const totalPages = Math.max(1, first.page.totalPages);
+    for (let nextPage = 1; nextPage < totalPages; nextPage += 1) {
+      const next = await reportApi.getMyReports({ ...params, page: nextPage, size: safePageSize });
+      allItems.push(...next.data);
+    }
+    return allItems;
   }
 };
 

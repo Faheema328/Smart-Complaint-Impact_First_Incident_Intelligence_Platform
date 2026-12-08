@@ -69,11 +69,13 @@ class Phase6Step3aSecurityRegressionTests {
     private User citizenA;
     private User strangerCitizen;
     private User operator;
+    private User unassignedOperator;
     private User admin;
 
     private String tokenCitizenA;
     private String tokenStranger;
     private String tokenOperator;
+    private String tokenUnassignedOperator;
     private String tokenAdmin;
 
     private Category category;
@@ -87,11 +89,13 @@ class Phase6Step3aSecurityRegressionTests {
         citizenA = userRepository.save(new User("reg_citizen_a@campus.edu", "pass123", "Reg Citizen A", Role.ROLE_USER));
         strangerCitizen = userRepository.save(new User("reg_stranger@campus.edu", "pass123", "Reg Stranger", Role.ROLE_USER));
         operator = userRepository.save(new User("reg_operator@campus.edu", "pass123", "Reg Operator", Role.ROLE_OPERATOR));
+        unassignedOperator = userRepository.save(new User("reg_unassigned_op@campus.edu", "pass123", "Reg Unassigned Op", Role.ROLE_OPERATOR));
         admin = userRepository.save(new User("reg_admin@campus.edu", "pass123", "Reg Admin", Role.ROLE_ADMIN));
 
         tokenCitizenA = jwtService.generateToken(citizenA);
         tokenStranger = jwtService.generateToken(strangerCitizen);
         tokenOperator = jwtService.generateToken(operator);
+        tokenUnassignedOperator = jwtService.generateToken(unassignedOperator);
         tokenAdmin = jwtService.generateToken(admin);
 
         category = categoryRepository.save(new Category("REG_CAT", "Regression Category", "Desc", 1.5));
@@ -110,6 +114,8 @@ class Phase6Step3aSecurityRegressionTests {
         );
         ImpactRippleResponse ripple = reportApplicationService.submitReport(reportReq);
         incidentA = incidentRepository.findById(ripple.getIncident().getId()).orElseThrow();
+        incidentA.setAssignedUser(operator);
+        incidentA = incidentRepository.save(incidentA);
 
         // Seed 1 attachment for incidentA
         byte[] pngContent = new byte[]{(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 1, 2, 3};
@@ -168,7 +174,7 @@ class Phase6Step3aSecurityRegressionTests {
         }
 
         @Test
-        @DisplayName("A4. Operator Access — Authorized Operator accessing attachments returns HTTP 200 OK")
+        @DisplayName("A4. Assigned Operator Access — Assigned Operator accessing attachments returns HTTP 200 OK")
         void testOperatorAccessAllowed() throws Exception {
             mockMvc.perform(get("/api/v1/incidents/{id}/attachments", incidentA.getId())
                     .header("Authorization", "Bearer " + tokenOperator))
@@ -183,6 +189,15 @@ class Phase6Step3aSecurityRegressionTests {
                     .header("Authorization", "Bearer " + tokenAdmin))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data", hasSize(greaterThanOrEqualTo(1))));
+        }
+
+        @Test
+        @DisplayName("A6. Unassigned Operator Guard — Unassigned Operator accessing attachments returns HTTP 403 Forbidden")
+        void testUnassignedOperatorAccessForbidden() throws Exception {
+            mockMvc.perform(get("/api/v1/incidents/{id}/attachments", incidentA.getId())
+                    .header("Authorization", "Bearer " + tokenUnassignedOperator))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
         }
     }
 
@@ -227,7 +242,7 @@ class Phase6Step3aSecurityRegressionTests {
         }
 
         @Test
-        @DisplayName("B5. Operator Endpoint — Operator submitting isInternal: true persists internal note in database")
+        @DisplayName("B5. Assigned Operator Endpoint — Assigned Operator submitting isInternal: true persists internal note")
         void testOperatorEndpointPersistsInternalNote() throws Exception {
             String payload = "{\"content\":\"CRITICAL: Ground fault suspected\",\"isInternal\":true,\"messageType\":\"MESSAGE\"}";
 
@@ -259,6 +274,19 @@ class Phase6Step3aSecurityRegressionTests {
             List<Comment> comments = commentRepository.findByIncidentIdOrderByCreatedAtAsc(incidentA.getId());
             Comment last = comments.get(comments.size() - 1);
             assertThat(last.isInternal()).isFalse();
+        }
+
+        @Test
+        @DisplayName("B7. Unassigned Operator Endpoint — Unassigned Operator submitting internal note returns HTTP 403 Forbidden")
+        void testUnassignedOperatorCannotPostInternalNote() throws Exception {
+            String payload = "{\"content\":\"Unauthorized internal note\",\"isInternal\":true,\"messageType\":\"MESSAGE\"}";
+
+            mockMvc.perform(post("/api/v1/incidents/{id}/comments", incidentA.getId())
+                    .header("Authorization", "Bearer " + tokenUnassignedOperator)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(payload))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
         }
     }
 }

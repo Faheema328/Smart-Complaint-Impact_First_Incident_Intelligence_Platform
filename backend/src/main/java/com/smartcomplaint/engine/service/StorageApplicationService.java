@@ -118,14 +118,13 @@ public class StorageApplicationService {
         Incident incident = incidentRepository.findById(incidentId)
             .orElseThrow(() -> new InvalidRequestException("Incident not found with ID: " + incidentId));
 
-        // Ownership / Authorization check: Citizens can only upload for incidents they filed
-        if (currentUser.getRole() == Role.ROLE_USER) {
-            boolean isReporter = reportRepository.findByIncidentId(incidentId).stream()
-                .anyMatch(r -> r.getReporter() != null && currentUser.getId().equals(r.getReporter().getId()));
-            if (!isReporter) {
-                throw new AccessDeniedException("Citizens are only permitted to upload evidence for incidents they reported");
-            }
-        }
+        // Ownership / Authorization check: Admins allowed; Operators must be assigned; Citizens must have reported
+        verifyIncidentEvidenceAccess(
+            currentUser,
+            incident,
+            "Citizens are only permitted to upload evidence for incidents they reported",
+            "Operators are only permitted to upload evidence for incidents assigned to them"
+        );
 
         // Validate actual file signature (magic bytes) against declared extension and enforce canonical MIME type
         validateMagicBytes(ext, file);
@@ -253,14 +252,16 @@ public class StorageApplicationService {
         User currentUser = currentUserService.getCurrentUser()
             .orElseThrow(() -> new AccessDeniedException("Authentication required"));
 
+        Incident incident = incidentRepository.findById(incidentId)
+            .orElseThrow(() -> new InvalidRequestException("Incident not found with ID: " + incidentId));
+
         // Authorization check
-        if (currentUser.getRole() == Role.ROLE_USER) {
-            boolean isReporter = reportRepository.findByIncidentId(incidentId).stream()
-                .anyMatch(r -> r.getReporter() != null && currentUser.getId().equals(r.getReporter().getId()));
-            if (!isReporter) {
-                throw new AccessDeniedException("Citizens are only permitted to view evidence for incidents they reported");
-            }
-        }
+        verifyIncidentEvidenceAccess(
+            currentUser,
+            incident,
+            "Citizens are only permitted to view evidence for incidents they reported",
+            "Operators are only permitted to view evidence for incidents assigned to them"
+        );
 
         return attachmentRepository.findByIncidentIdOrderByCreatedAtDesc(incidentId)
             .stream()
@@ -277,13 +278,12 @@ public class StorageApplicationService {
             .orElseThrow(() -> new InvalidRequestException("Attachment not found with ID: " + attachmentId));
 
         // Authorization check
-        if (currentUser.getRole() == Role.ROLE_USER) {
-            boolean isReporter = reportRepository.findByIncidentId(attachment.getIncident().getId()).stream()
-                .anyMatch(r -> r.getReporter() != null && currentUser.getId().equals(r.getReporter().getId()));
-            if (!isReporter) {
-                throw new AccessDeniedException("You are not authorized to view this attachment");
-            }
-        }
+        verifyIncidentEvidenceAccess(
+            currentUser,
+            attachment.getIncident(),
+            "You are not authorized to view this attachment",
+            "Operators are only permitted to download evidence for incidents assigned to them"
+        );
 
         Resource resource = storageProvider.load(attachment.getStoragePath(), attachment.getFileName());
         return new EvidenceDownload(
@@ -292,6 +292,32 @@ public class StorageApplicationService {
             attachment.getFileType(),
             attachment.getFileSize()
         );
+    }
+
+    private void verifyIncidentEvidenceAccess(
+            User currentUser,
+            Incident incident,
+            String citizenDeniedMessage,
+            String operatorDeniedMessage) {
+        if (currentUser.getRole() == Role.ROLE_ADMIN) {
+            return;
+        }
+        if (currentUser.getRole() == Role.ROLE_OPERATOR) {
+            if (incident == null || incident.getAssignedUser() == null
+                    || !currentUser.getId().equals(incident.getAssignedUser().getId())) {
+                throw new AccessDeniedException(operatorDeniedMessage);
+            }
+            return;
+        }
+        if (currentUser.getRole() == Role.ROLE_USER) {
+            boolean isReporter = incident != null && reportRepository.findByIncidentId(incident.getId()).stream()
+                .anyMatch(r -> r.getReporter() != null && currentUser.getId().equals(r.getReporter().getId()));
+            if (!isReporter) {
+                throw new AccessDeniedException(citizenDeniedMessage);
+            }
+            return;
+        }
+        throw new AccessDeniedException(operatorDeniedMessage);
     }
 
     @Transactional(readOnly = true)

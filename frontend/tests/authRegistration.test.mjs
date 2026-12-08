@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   REGISTRATION_RULES,
-  validateAndBuildRegistrationPayload
+  validateAndBuildRegistrationPayload,
+  validateAndNormalizeLoginPayload
 } from '../src/utils/authValidation.ts';
 
 test('uses provided non-campus email without synthesizing @campus.edu', () => {
@@ -135,4 +136,69 @@ test('enforces RegisterRequest password bounds (6-100 non-blank characters) and 
   });
   assert.equal(mismatch.valid, false);
   assert.match(mismatch.error ?? '', /do not match/i);
+});
+
+test('enforces email-only citizen sign-in without synthesizing @campus.edu and preserves staff ingress handles', () => {
+  const validCitizen = validateAndNormalizeLoginPayload({
+    identifier: '  Citizen.One@Gmail.COM ',
+    password: 'Password123',
+    isOperationsIngress: false
+  });
+  assert.deepEqual(validCitizen, {
+    valid: true,
+    error: null,
+    payload: {
+      username: 'citizen.one@gmail.com',
+      email: 'citizen.one@gmail.com'
+    }
+  });
+
+  // Citizen bare name must be rejected rather than auto-suffixed with @campus.edu
+  for (const bareCitizenInput of ['alice', 'john.doe', 'operator1', 'invalid@']) {
+    const rejected = validateAndNormalizeLoginPayload({
+      identifier: bareCitizenInput,
+      password: 'Password123',
+      isOperationsIngress: false
+    });
+    assert.equal(rejected.valid, false);
+    assert.equal(rejected.payload, null);
+    assert.ok((rejected.error ?? '').length > 0);
+  }
+
+  // Operations ingress preserves staff handle convenience while accepting full staff email
+  const staffHandle = validateAndNormalizeLoginPayload({
+    identifier: ' admin ',
+    password: 'AdminPassword',
+    isOperationsIngress: true
+  });
+  assert.deepEqual(staffHandle, {
+    valid: true,
+    error: null,
+    payload: {
+      username: 'admin@smartcomplaint.com',
+      email: 'admin@smartcomplaint.com'
+    }
+  });
+
+  const staffFullEmail = validateAndNormalizeLoginPayload({
+    identifier: 'Ops.Lead@smartcomplaint.com',
+    password: 'OpsPassword',
+    isOperationsIngress: true
+  });
+  assert.deepEqual(staffFullEmail, {
+    valid: true,
+    error: null,
+    payload: {
+      username: 'ops.lead@smartcomplaint.com',
+      email: 'ops.lead@smartcomplaint.com'
+    }
+  });
+
+  const missingPassword = validateAndNormalizeLoginPayload({
+    identifier: 'citizen@example.com',
+    password: '',
+    isOperationsIngress: false
+  });
+  assert.equal(missingPassword.valid, false);
+  assert.equal(missingPassword.payload, null);
 });

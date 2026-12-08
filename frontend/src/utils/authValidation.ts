@@ -95,3 +95,81 @@ export function validateAndBuildRegistrationPayload(
     }
   };
 }
+
+export interface LoginInputValues {
+  identifier: string;
+  password: string;
+  isOperationsIngress?: boolean;
+}
+
+export interface NormalizedLoginPayload {
+  username: string;
+  email: string;
+}
+
+export interface LoginValidationResult {
+  valid: boolean;
+  error: string | null;
+  payload: NormalizedLoginPayload | null;
+}
+
+/**
+ * Validates and normalizes login credentials.
+ * Citizen sign-in strictly requires a registered email address (no synthetic @campus.edu handles),
+ * while operations ingress preserves short staff handle convenience (admin / operator*).
+ */
+export function validateAndNormalizeLoginPayload(values: LoginInputValues): LoginValidationResult {
+  const cleanIdentifier = (values.identifier ?? '').trim().toLowerCase();
+  const rawPassword = values.password ?? '';
+  const isOperationsIngress = Boolean(values.isOperationsIngress);
+
+  if (!cleanIdentifier || !rawPassword) {
+    return {
+      valid: false,
+      error: isOperationsIngress
+        ? 'Please enter both your staff email or handle and password.'
+        : 'Please enter both your email address and password.',
+      payload: null
+    };
+  }
+
+  let resolvedEmail = cleanIdentifier;
+  if (!resolvedEmail.includes('@')) {
+    if (!isOperationsIngress) {
+      return {
+        valid: false,
+        error: 'Please enter the full email address you used to register (for example, you@example.com).',
+        payload: null
+      };
+    }
+
+    if (!/^[a-z0-9._-]+$/.test(resolvedEmail)) {
+      return {
+        valid: false,
+        error: 'Please enter a valid staff email address or handle.',
+        payload: null
+      };
+    }
+
+    resolvedEmail = `${resolvedEmail}@smartcomplaint.com`;
+  }
+
+  if (!EMAIL_PATTERN.test(resolvedEmail)) {
+    return {
+      valid: false,
+      error: isOperationsIngress
+        ? 'Please enter a valid staff email address (for example, admin@smartcomplaint.com).'
+        : 'Please enter a valid email address (for example, you@example.com).',
+      payload: null
+    };
+  }
+
+  return {
+    valid: true,
+    error: null,
+    payload: {
+      username: resolvedEmail,
+      email: resolvedEmail
+    }
+  };
+}

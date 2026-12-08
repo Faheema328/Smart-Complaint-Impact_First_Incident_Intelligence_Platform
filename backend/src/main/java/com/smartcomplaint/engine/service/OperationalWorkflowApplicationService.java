@@ -67,6 +67,9 @@ public class OperationalWorkflowApplicationService {
         if (currentUser.getRole() == Role.ROLE_USER) {
             throw new AccessDeniedException("Citizens are not authorized to assign incidents");
         }
+        if (currentUser.getRole() != Role.ROLE_ADMIN) {
+            throw new AccessDeniedException("Only administrators are authorized to assign incidents");
+        }
 
         if (request == null || request.getAssigneeId() == null) {
             throw new InvalidRequestException("Assignee user ID is required");
@@ -74,6 +77,14 @@ public class OperationalWorkflowApplicationService {
 
         Incident incident = incidentRepository.findById(incidentId)
             .orElseThrow(() -> new InvalidRequestException("Incident not found with ID: " + incidentId));
+
+        if (incident.getCurrentStatus() == IncidentStatus.CLOSED) {
+            throw new InvalidRequestException("Cannot assign or reassign a CLOSED incident");
+        }
+
+        if (incident.getCurrentStatus() == IncidentStatus.RESOLVED) {
+            throw new InvalidRequestException("Cannot assign or reassign a RESOLVED incident");
+        }
 
         User assignee = userRepository.findById(request.getAssigneeId())
             .orElseThrow(() -> new InvalidRequestException("Target user not found with ID: " + request.getAssigneeId()));
@@ -181,12 +192,21 @@ public class OperationalWorkflowApplicationService {
         // Authorization scoping for Operators
         if (currentUser.getRole() == Role.ROLE_OPERATOR) {
             if (incident.getAssignedUser() == null || !incident.getAssignedUser().getId().equals(currentUser.getId())) {
-                throw new InvalidRequestException("Operator is only authorized to update status for assigned incidents");
+                throw new AccessDeniedException("Operator is only authorized to update status for assigned incidents");
             }
+        } else if (currentUser.getRole() != Role.ROLE_ADMIN) {
+            throw new AccessDeniedException("User is not authorized to update incident operational status");
         }
 
         IncidentStatus previousStatus = incident.getCurrentStatus();
         IncidentStatus newStatus = request.getStatus();
+
+        if (previousStatus == IncidentStatus.CLOSED) {
+            if (currentUser.getRole() != Role.ROLE_ADMIN) {
+                throw new AccessDeniedException("Cannot modify status of a CLOSED incident without admin authority");
+            }
+            throw new InvalidRequestException("Invalid status transition: CLOSED incidents are terminal and cannot transition to " + newStatus);
+        }
 
         if (previousStatus == newStatus) {
             return entityMapper.toIncidentSummaryResponse(incident);
@@ -234,7 +254,7 @@ public class OperationalWorkflowApplicationService {
                 if (currentUser.getRole() != Role.ROLE_ADMIN) {
                     throw new AccessDeniedException("Cannot modify status of a CLOSED incident without admin authority");
                 }
-                break;
+                throw new InvalidRequestException("Invalid status transition: CLOSED incidents are terminal and cannot transition to " + newStatus);
         }
 
         // Update status
@@ -343,6 +363,10 @@ public class OperationalWorkflowApplicationService {
 
     @Transactional(readOnly = true)
     public List<AssignmentResponse> getIncidentAssignments(UUID incidentId) {
+        User currentUser = currentUserService.getCurrentUser().orElse(null);
+        if (currentUser != null && currentUser.getRole() == Role.ROLE_USER) {
+            throw new AccessDeniedException("Access denied: Citizens may not view internal assignment logs");
+        }
         return assignmentRepository.findByIncidentIdOrderByAssignedAtDesc(incidentId).stream()
             .map(entityMapper::toAssignmentResponse)
             .collect(Collectors.toList());
@@ -351,7 +375,8 @@ public class OperationalWorkflowApplicationService {
     @Transactional(readOnly = true)
     public List<StatusHistoryResponse> getIncidentStatusHistory(UUID incidentId) {
         User currentUser = currentUserService.getCurrentUser().orElse(null);
-        if (currentUser != null && currentUser.getRole() == Role.ROLE_USER) {
+        boolean isCitizen = currentUser != null && currentUser.getRole() == Role.ROLE_USER;
+        if (isCitizen) {
             boolean isReporter = reportRepository.findByIncidentId(incidentId).stream()
                 .anyMatch(r -> r.getReporter() != null && currentUser.getId().equals(r.getReporter().getId()));
             if (!isReporter) {
@@ -361,14 +386,32 @@ public class OperationalWorkflowApplicationService {
 
         return statusHistoryRepository.findByIncidentIdOrderByCreatedAtAsc(incidentId).stream()
             .map(entityMapper::toStatusHistoryResponse)
+            .map(entry -> isCitizen ? sanitizeStatusHistoryForCitizen(entry, currentUser) : entry)
             .collect(Collectors.toList());
     }
 
     @Transactional(readOnly = true)
     public List<AuditLogResponse> getIncidentAuditLogs(UUID incidentId) {
+        User currentUser = currentUserService.getCurrentUser().orElse(null);
+        if (currentUser != null && currentUser.getRole() == Role.ROLE_USER) {
+            throw new AccessDeniedException("Access denied: Citizens may not view internal audit logs");
+        }
         return auditLogRepository.findByEntityTypeAndEntityIdOrderByCreatedAtDesc("INCIDENT", incidentId.toString()).stream()
             .map(entityMapper::toAuditLogResponse)
             .collect(Collectors.toList());
+    }
+
+    private StatusHistoryResponse sanitizeStatusHistoryForCitizen(StatusHistoryResponse entry, User currentUser) {
+        if (entry == null || entry.getChangedBy() == null || currentUser == null) {
+            return entry;
+        }
+        UserSummaryResponse actor = entry.getChangedBy();
+        if (actor.getRole() == Role.ROLE_USER
+                && actor.getId() != null
+                && !currentUser.getId().equals(actor.getId())) {
+            entry.setChangedBy(new UserSummaryResponse(null, null, "Verified Citizen", Role.ROLE_USER));
+        }
+        return entry;
     }
 
     @Transactional(readOnly = true)

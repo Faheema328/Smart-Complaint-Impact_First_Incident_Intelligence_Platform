@@ -240,4 +240,104 @@ class IncidentApiControllerTests {
         org.assertj.core.api.Assertions.assertThat(auditList.get(0).getActor().getEmail()).isEqualTo("anonymous@campus.edu");
         org.assertj.core.api.Assertions.assertThat(auditList.get(0).getActor().getId()).isNotNull();
     }
+
+    @Test
+    @DisplayName("GET /api/v1/incidents — Supports combined filters, sorting, search, pagination boundaries, and empty results")
+    void testGetIncidentsCombinedFiltersSortingAndPagination() throws Exception {
+        Category plumbing = categoryRepository.save(new Category("PLUMB_PAGE", "Plumbing Filter", "Pipe leaks", 1.5));
+        Location blockE = locationRepository.save(new Location("BLOCK_E", "Block E", "West Campus", "Block E", "2nd Floor"));
+
+        Incident match1 = new Incident("Main Line Valve Burst", "Flooding in Block E corridor", plumbing, blockE);
+        match1.setDisplayId("INC-FLT-1");
+        match1.setCurrentStatus(com.smartcomplaint.engine.model.enums.IncidentStatus.IN_PROGRESS);
+        match1.setPriorityLevel(com.smartcomplaint.engine.model.enums.PriorityLevel.HIGH);
+        match1.setCurrentPriorityScore(75.0);
+        match1.setReportCount(2);
+        match1 = incidentRepository.save(match1);
+
+        Incident match2 = new Incident("Secondary Valve Drip", "Steady dripping in Block E restroom", plumbing, blockE);
+        match2.setDisplayId("INC-FLT-2");
+        match2.setCurrentStatus(com.smartcomplaint.engine.model.enums.IncidentStatus.IN_PROGRESS);
+        match2.setPriorityLevel(com.smartcomplaint.engine.model.enums.PriorityLevel.HIGH);
+        match2.setCurrentPriorityScore(82.0);
+        match2.setReportCount(6);
+        match2 = incidentRepository.save(match2);
+
+        Incident match3 = new Incident("Upper Floor Valve Lock", "Jammed intake valve in Block E", plumbing, blockE);
+        match3.setDisplayId("INC-FLT-3");
+        match3.setCurrentStatus(com.smartcomplaint.engine.model.enums.IncidentStatus.IN_PROGRESS);
+        match3.setPriorityLevel(com.smartcomplaint.engine.model.enums.PriorityLevel.HIGH);
+        match3.setCurrentPriorityScore(68.0);
+        match3.setReportCount(4);
+        match3 = incidentRepository.save(match3);
+
+        Incident wrongStatus = new Incident("Resolved Valve Repair", "Already completed Block E job", plumbing, blockE);
+        wrongStatus.setDisplayId("INC-FLT-4");
+        wrongStatus.setCurrentStatus(com.smartcomplaint.engine.model.enums.IncidentStatus.RESOLVED);
+        wrongStatus.setPriorityLevel(com.smartcomplaint.engine.model.enums.PriorityLevel.HIGH);
+        wrongStatus.setCurrentPriorityScore(95.0);
+        incidentRepository.save(wrongStatus);
+
+        // Combined filter + sort DESC (reportCount: 6, 4, 2) + page 0 size 2
+        mockMvc.perform(get("/api/v1/incidents")
+                .param("status", "IN_PROGRESS")
+                .param("priorityLevel", "HIGH")
+                .param("categoryId", plumbing.getId().toString())
+                .param("locationId", blockE.getId().toString())
+                .param("search", "valve")
+                .param("sortBy", "reportCount")
+                .param("direction", "DESC")
+                .param("page", "0")
+                .param("size", "2"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.page.page").value(0))
+            .andExpect(jsonPath("$.page.size").value(2))
+            .andExpect(jsonPath("$.page.totalElements").value(3))
+            .andExpect(jsonPath("$.page.totalPages").value(2))
+            .andExpect(jsonPath("$.data", hasSize(2)))
+            .andExpect(jsonPath("$.data[0].id").value(match2.getId().toString()))
+            .andExpect(jsonPath("$.data[1].id").value(match3.getId().toString()));
+
+        // Page 1 returns remaining element cleanly
+        mockMvc.perform(get("/api/v1/incidents")
+                .param("status", "IN_PROGRESS")
+                .param("priorityLevel", "HIGH")
+                .param("categoryId", plumbing.getId().toString())
+                .param("locationId", blockE.getId().toString())
+                .param("search", "valve")
+                .param("sortBy", "reportCount")
+                .param("direction", "DESC")
+                .param("page", "1")
+                .param("size", "2"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.page.page").value(1))
+            .andExpect(jsonPath("$.page.totalElements").value(3))
+            .andExpect(jsonPath("$.data", hasSize(1)))
+            .andExpect(jsonPath("$.data[0].id").value(match1.getId().toString()));
+
+        // Past last page returns empty content while preserving totals
+        mockMvc.perform(get("/api/v1/incidents")
+                .param("status", "IN_PROGRESS")
+                .param("categoryId", plumbing.getId().toString())
+                .param("locationId", blockE.getId().toString())
+                .param("search", "valve")
+                .param("page", "5")
+                .param("size", "2"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data", hasSize(0)))
+            .andExpect(jsonPath("$.page.totalElements").value(3))
+            .andExpect(jsonPath("$.page.totalPages").value(2));
+
+        // Unmatched filter query returns empty page metadata cleanly
+        mockMvc.perform(get("/api/v1/incidents")
+                .param("search", "unmatched_filter_token_xyz")
+                .param("page", "-2")
+                .param("size", "150"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data", hasSize(0)))
+            .andExpect(jsonPath("$.page.page").value(0))
+            .andExpect(jsonPath("$.page.size").value(100))
+            .andExpect(jsonPath("$.page.totalElements").value(0))
+            .andExpect(jsonPath("$.page.totalPages").value(0));
+    }
 }

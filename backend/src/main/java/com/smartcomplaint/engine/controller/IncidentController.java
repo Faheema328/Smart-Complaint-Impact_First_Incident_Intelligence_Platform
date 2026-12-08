@@ -43,12 +43,17 @@ public class IncidentController {
             @RequestParam(required = false) IncidentStatus status,
             @RequestParam(required = false) PriorityLevel priorityLevel,
             @RequestParam(required = false) UUID categoryId,
-            @RequestParam(required = false) UUID locationId) {
+            @RequestParam(required = false) UUID locationId,
+            @RequestParam(required = false) String search) {
 
         Sort.Direction sortDirection = "ASC".equalsIgnoreCase(direction) ? Sort.Direction.ASC : Sort.Direction.DESC;
-        Pageable pageable = PageRequest.of(page, Math.min(size, 100), Sort.by(sortDirection, sortBy));
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(size, 100));
+        Pageable pageable = PageRequest.of(safePage, safeSize, Sort.by(sortDirection, sortBy));
 
-        Page<IncidentSummaryResponse> incidentPage = incidentApplicationService.getIncidents(pageable, status, priorityLevel, categoryId, locationId);
+        Page<IncidentSummaryResponse> incidentPage = incidentApplicationService.getIncidents(
+            pageable, status, priorityLevel, categoryId, locationId, search
+        );
 
         PageMetadata metadata = new PageMetadata(
             incidentPage.getNumber(),

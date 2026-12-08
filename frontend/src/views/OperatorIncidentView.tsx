@@ -1,6 +1,14 @@
-import React, { useState, useEffect } from 'react';
-import { IncidentSummaryResponse, CategoryResponse, LocationResponse } from '../types';
-import { incidentApi, referenceApi, workflowApi, notificationApi, parseApiError } from '../api/client';
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  IncidentSummaryResponse,
+  CategoryResponse,
+  LocationResponse,
+  OperationsAnalyticsResponse,
+  OperatorWorkloadResponse,
+  PageMetadata,
+  SortDirection
+} from '../types';
+import { incidentApi, analyticsApi, referenceApi, workflowApi, notificationApi, parseApiError } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { IncidentDeepDiveModal } from '../components/incidents/IncidentDeepDiveModal';
 import { CitizenNotificationDrawer } from '../components/citizen/CitizenNotificationDrawer';
@@ -8,14 +16,18 @@ import { LoadingSkeleton } from '../components/common/LoadingSkeleton';
 import { StateBanner } from '../components/common/StateBanner';
 import { StatusBadge } from '../components/common/StatusBadge';
 import {
-  RefreshCw, Cpu, Server, Lock, Filter, Eye, ChevronLeft, ChevronRight, Search, Copy, Check, User, Shield, Play, CheckCircle2, Activity, AlertTriangle, Clock, ShieldAlert, Bell
+  RefreshCw, Cpu, Server, Lock, Filter, Eye, ChevronLeft, ChevronRight, Search, Copy, Check, User, Shield, Play, CheckCircle2, Activity, AlertTriangle, Clock, ShieldAlert, Bell, ArrowUpDown
 } from 'lucide-react';
 import { formatIncidentId } from '../utils/formatters';
 import { evaluateIncidentSla } from '../utils/slaEngine';
+import { clampPageIndex } from '../utils/pagination';
 
 export const OperatorIncidentView: React.FC = () => {
   const { user, currentRole } = useAuth();
   const [incidents, setIncidents] = useState<IncidentSummaryResponse[]>([]);
+  const [allIncidents, setAllIncidents] = useState<IncidentSummaryResponse[]>([]);
+  const [analyticsSummary, setAnalyticsSummary] = useState<OperationsAnalyticsResponse | null>(null);
+  const [workloadSummary, setWorkloadSummary] = useState<OperatorWorkloadResponse | null>(null);
   const [categories, setCategories] = useState<CategoryResponse[]>([]);
   const [locations, setLocations] = useState<LocationResponse[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -30,30 +42,55 @@ export const OperatorIncidentView: React.FC = () => {
   const [unreadCount, setUnreadCount] = useState<number>(0);
 
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [locationFilter, setLocationFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [priorityFilter, setPriorityFilter] = useState<string>('ALL');
   const [slaFilter, setSlaFilter] = useState<string>('ALL');
+  const [sortBy, setSortBy] = useState<string>('currentPriorityScore');
+  const [direction, setDirection] = useState<SortDirection>('DESC');
   const [page, setPage] = useState(0);
   const pageSize = 10;
+  const [pageMeta, setPageMeta] = useState<PageMetadata>({
+    page: 0,
+    size: pageSize,
+    totalElements: 0,
+    totalPages: 0
+  });
+  const [refreshTick, setRefreshTick] = useState(0);
 
-  const loadData = async () => {
-    setIsLoading(true);
-    setError(null);
+  useEffect(() => {
+    const trimmed = searchTerm.trim();
+    if (!trimmed) {
+      setDebouncedSearch('');
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSearch(trimmed);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  const loadSummaryTelemetry = useCallback(async () => {
     try {
-      const [incRes, catResult, locResult] = await Promise.allSettled([
-        incidentApi.getIncidents({ page: 0, size: 100 }),
+      const [analyticsRes, workloadRes, allPagesRes, catResult, locResult] = await Promise.allSettled([
+        analyticsApi.getOperationsAnalytics(),
+        workflowApi.getOperatorWorkload(),
+        incidentApi.fetchAllIncidentPages({}, 50),
         referenceApi.getCategories(),
         referenceApi.getLocations()
       ]);
 
-      if (incRes.status === 'fulfilled') {
-        const raw = incRes.value?.data;
-        setIncidents(Array.isArray(raw) ? raw : []);
-      } else {
-        setError(parseApiError(incRes.reason));
+      if (analyticsRes.status === 'fulfilled') {
+        setAnalyticsSummary(analyticsRes.value);
       }
-
+      if (workloadRes.status === 'fulfilled') {
+        setWorkloadSummary(workloadRes.value);
+      }
+      if (allPagesRes.status === 'fulfilled' && Array.isArray(allPagesRes.value)) {
+        setAllIncidents(allPagesRes.value);
+      }
       if (catResult.status === 'fulfilled' && Array.isArray(catResult.value)) {
         setCategories(catResult.value);
       }
@@ -61,20 +98,93 @@ export const OperatorIncidentView: React.FC = () => {
         setLocations(locResult.value);
       }
       notificationApi.getUnreadCount().then(setUnreadCount).catch(() => {});
+    } catch {
+      // Telemetry failures should not block queue rendering
+    }
+  }, []);
+
+  const matchesSlaFilter = (inc: IncidentSummaryResponse, selectedSla: string): boolean => {
+    if (selectedSla === 'ALL') return true;
+    const sla = evaluateIncidentSla(inc.createdAt || inc.firstReportedAt, inc.priorityLevel, inc.currentStatus, inc.resolvedAt);
+    if (selectedSla === 'OVERDUE') return sla.isOverdue;
+    if (selectedSla === 'APPROACHING') return sla.isApproachingDeadline;
+    if (selectedSla === 'OVERDUE_OR_APPROACHING') return sla.isOverdue || sla.isApproachingDeadline;
+    if (selectedSla === 'WITHIN_SLA') return sla.status === 'WITHIN_SLA';
+    if (selectedSla === 'RESOLVED') return sla.status === 'RESOLVED_MET_SLA' || sla.status === 'RESOLVED_POST_SLA';
+    return true;
+  };
+
+  const fetchPagedIncidents = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      if (slaFilter === 'ALL') {
+        const res = await incidentApi.getIncidents({
+          page,
+          size: pageSize,
+          sortBy,
+          direction,
+          status: statusFilter,
+          priorityLevel: priorityFilter,
+          categoryId: categoryFilter,
+          locationId: locationFilter,
+          search: debouncedSearch
+        });
+        setIncidents(res.data);
+        setPageMeta(res.page);
+        if (res.page.totalPages > 0 && page >= res.page.totalPages) {
+          setPage(clampPageIndex(page, res.page.totalPages));
+        }
+      } else {
+        const allServerFiltered = await incidentApi.fetchAllIncidentPages(
+          {
+            sortBy,
+            direction,
+            status: statusFilter,
+            priorityLevel: priorityFilter,
+            categoryId: categoryFilter,
+            locationId: locationFilter,
+            search: debouncedSearch
+          },
+          50
+        );
+        const slaFiltered = allServerFiltered.filter((inc) => matchesSlaFilter(inc, slaFilter));
+        const computedTotalPages = slaFiltered.length > 0 ? Math.ceil(slaFiltered.length / pageSize) : 0;
+        const safePage = clampPageIndex(page, computedTotalPages);
+        if (safePage !== page) {
+          setPage(safePage);
+        }
+        setIncidents(slaFiltered.slice(safePage * pageSize, (safePage + 1) * pageSize));
+        setPageMeta({
+          page: safePage,
+          size: pageSize,
+          totalElements: slaFiltered.length,
+          totalPages: computedTotalPages
+        });
+      }
     } catch (err) {
       setError(parseApiError(err));
     } finally {
       setIsLoading(false);
     }
+  }, [page, pageSize, sortBy, direction, statusFilter, priorityFilter, categoryFilter, locationFilter, slaFilter, debouncedSearch, refreshTick]);
+
+  const loadData = async () => {
+    setRefreshTick((t) => t + 1);
+    await loadSummaryTelemetry();
   };
 
   useEffect(() => {
-    loadData();
+    loadSummaryTelemetry();
     const pollInterval = setInterval(() => {
       notificationApi.getUnreadCount().then(setUnreadCount).catch(() => {});
     }, 60000);
     return () => clearInterval(pollInterval);
-  }, []);
+  }, [loadSummaryTelemetry]);
+
+  useEffect(() => {
+    fetchPagedIncidents();
+  }, [fetchPagedIncidents]);
 
   const isAssignedToCurrentUser = (inc: IncidentSummaryResponse): boolean => {
     if (!user) return false;
@@ -97,55 +207,42 @@ export const OperatorIncidentView: React.FC = () => {
     return currentRole === 'ROLE_ADMIN' || (currentRole === 'ROLE_OPERATOR' && isAssignedToCurrentUser(inc));
   };
 
+  const kpiDataset: IncidentSummaryResponse[] = allIncidents.length > 0 ? allIncidents : incidents;
+  const assignedDataset: IncidentSummaryResponse[] =
+    Array.isArray(workloadSummary?.assignedIncidents) && workloadSummary.assignedIncidents.length > 0
+      ? workloadSummary.assignedIncidents
+      : kpiDataset.filter((i: IncidentSummaryResponse) => isAssignedToCurrentUser(i));
+
   // Operational KPI Metric Calculations
-  const totalIncidents = incidents.length;
-  const criticalHighCount = incidents.filter(i => i.priorityLevel === 'CRITICAL' || i.priorityLevel === 'HIGH').length;
-  const myAssignedCount = incidents.filter(i => isAssignedToCurrentUser(i)).length;
-  const inProgressCount = incidents.filter(i => i.currentStatus === 'IN_PROGRESS').length;
-  const resolvedCount = incidents.filter(i => i.currentStatus === 'RESOLVED' || i.currentStatus === 'CLOSED').length;
+  const totalIncidents = analyticsSummary?.totalIncidents ?? (kpiDataset.length || pageMeta.totalElements);
+  const criticalHighCount = analyticsSummary
+    ? (analyticsSummary.incidentsByPriority.CRITICAL ?? 0) + (analyticsSummary.incidentsByPriority.HIGH ?? 0)
+    : kpiDataset.filter((i: IncidentSummaryResponse) => i.priorityLevel === 'CRITICAL' || i.priorityLevel === 'HIGH').length;
+  const myAssignedCount = typeof workloadSummary?.myAssignedIncidentsCount === 'number'
+    ? workloadSummary.myAssignedIncidentsCount
+    : assignedDataset.length;
+  const inProgressCount = analyticsSummary
+    ? (analyticsSummary.incidentsByStatus.IN_PROGRESS ?? 0)
+    : kpiDataset.filter((i: IncidentSummaryResponse) => i.currentStatus === 'IN_PROGRESS').length;
+  const resolvedCount = analyticsSummary
+    ? (analyticsSummary.incidentsByStatus.RESOLVED ?? 0) + (analyticsSummary.incidentsByStatus.CLOSED ?? 0)
+    : kpiDataset.filter((i: IncidentSummaryResponse) => i.currentStatus === 'RESOLVED' || i.currentStatus === 'CLOSED').length;
 
   // Active SLA Tracking across assigned/open incidents
-  const myOverdueCount = incidents.filter(i => {
+  const myOverdueCount = assignedDataset.filter((i: IncidentSummaryResponse) => {
     if (i.currentStatus === 'RESOLVED' || i.currentStatus === 'CLOSED') return false;
     const sla = evaluateIncidentSla(i.createdAt || i.firstReportedAt, i.priorityLevel, i.currentStatus, i.resolvedAt);
-    return sla.isOverdue && isAssignedToCurrentUser(i);
+    return sla.isOverdue;
   }).length;
 
-  const myApproachingCount = incidents.filter(i => {
+  const myApproachingCount = assignedDataset.filter((i: IncidentSummaryResponse) => {
     if (i.currentStatus === 'RESOLVED' || i.currentStatus === 'CLOSED') return false;
     const sla = evaluateIncidentSla(i.createdAt || i.firstReportedAt, i.priorityLevel, i.currentStatus, i.resolvedAt);
-    return sla.isApproachingDeadline && isAssignedToCurrentUser(i);
+    return sla.isApproachingDeadline;
   }).length;
 
-  const filteredIncidents = incidents.filter(inc => {
-    const catName = inc.categoryName || (typeof inc.category === 'object' ? inc.category?.name : undefined) || '';
-    const locName = inc.locationName || (typeof inc.location === 'object' ? inc.location?.name : undefined) || '';
-
-    const matchesSearch = searchTerm === '' ||
-      inc.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      inc.id.toString().toLowerCase().includes(searchTerm.toLowerCase()) ||
-      locName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (inc.citizenName && inc.citizenName.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      (inc.citizen?.fullName && inc.citizen.fullName.toLowerCase().includes(searchTerm.toLowerCase()));
-    
-    const matchesCategory = categoryFilter === 'ALL' || catName === categoryFilter;
-    const matchesLocation = locationFilter === 'ALL' || locName === locationFilter;
-    const matchesStatus = statusFilter === 'ALL' || inc.currentStatus === statusFilter;
-
-    // SLA Filter
-    const sla = evaluateIncidentSla(inc.createdAt || inc.firstReportedAt, inc.priorityLevel, inc.currentStatus, inc.resolvedAt);
-    let matchesSla = true;
-    if (slaFilter === 'OVERDUE') matchesSla = sla.isOverdue;
-    else if (slaFilter === 'APPROACHING') matchesSla = sla.isApproachingDeadline;
-    else if (slaFilter === 'OVERDUE_OR_APPROACHING') matchesSla = sla.isOverdue || sla.isApproachingDeadline;
-    else if (slaFilter === 'WITHIN_SLA') matchesSla = sla.status === 'WITHIN_SLA';
-    else if (slaFilter === 'RESOLVED') matchesSla = sla.status === 'RESOLVED_MET_SLA' || sla.status === 'RESOLVED_POST_SLA';
-
-    return matchesSearch && matchesCategory && matchesLocation && matchesStatus && matchesSla;
-  });
-
-  const totalPages = Math.max(1, Math.ceil(filteredIncidents.length / pageSize));
-  const paginatedIncidents = filteredIncidents.slice(page * pageSize, (page + 1) * pageSize);
+  const totalPages = Math.max(1, pageMeta.totalPages);
+  const paginatedIncidents = incidents;
 
   const handleQuickStartWork = async (incidentId: number | string) => {
     setActionLoadingId(incidentId);
@@ -182,7 +279,7 @@ export const OperatorIncidentView: React.FC = () => {
   };
 
   const startCount = paginatedIncidents.length > 0 ? page * pageSize + 1 : 0;
-  const endCount = Math.min((page + 1) * pageSize, filteredIncidents.length);
+  const endCount = Math.min(page * pageSize + paginatedIncidents.length, pageMeta.totalElements);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', width: '100%' }}>
@@ -369,7 +466,7 @@ export const OperatorIncidentView: React.FC = () => {
             >
               <option value="ALL">All Categories</option>
               {categories.map(c => (
-                <option key={String(c.id)} value={c.name}>{c.name}</option>
+                <option key={String(c.id)} value={String(c.id)}>{c.name}</option>
               ))}
             </select>
 
@@ -382,7 +479,7 @@ export const OperatorIncidentView: React.FC = () => {
             >
               <option value="ALL">All Locations</option>
               {locations.map(l => (
-                <option key={String(l.id)} value={l.name}>{l.name}</option>
+                <option key={String(l.id)} value={String(l.id)}>{l.name}</option>
               ))}
             </select>
 
@@ -403,6 +500,20 @@ export const OperatorIncidentView: React.FC = () => {
             </select>
 
             <select
+              value={priorityFilter}
+              onChange={(e) => { setPriorityFilter(e.target.value); setPage(0); }}
+              className="form-control"
+              style={{ width: 'auto' }}
+              aria-label="Filter by priority"
+            >
+              <option value="ALL">All Priorities</option>
+              <option value="CRITICAL">CRITICAL</option>
+              <option value="HIGH">HIGH</option>
+              <option value="MEDIUM">MEDIUM</option>
+              <option value="LOW">LOW</option>
+            </select>
+
+            <select
               value={slaFilter}
               onChange={(e) => { setSlaFilter(e.target.value); setPage(0); }}
               className="form-control"
@@ -416,6 +527,34 @@ export const OperatorIncidentView: React.FC = () => {
               <option value="WITHIN_SLA">✅ Within SLA Window</option>
               <option value="RESOLVED">🏁 Resolved SLA Performance</option>
             </select>
+
+            <select
+              value={sortBy}
+              onChange={(e) => { setSortBy(e.target.value); setPage(0); }}
+              className="form-control"
+              style={{ width: 'auto' }}
+              aria-label="Sort incidents by"
+            >
+              <option value="currentPriorityScore">Sort: Priority Score</option>
+              <option value="createdAt">Sort: Reported Date</option>
+              <option value="lastUpdatedAt">Sort: Last Updated</option>
+              <option value="reportCount">Sort: Reports Merged</option>
+              <option value="totalAffectedPopulation">Sort: Affected Count</option>
+              <option value="title">Sort: Title</option>
+              <option value="currentStatus">Sort: Status</option>
+            </select>
+
+            <button
+              type="button"
+              onClick={() => { setDirection(d => (d === 'DESC' ? 'ASC' : 'DESC')); setPage(0); }}
+              className="btn btn-secondary btn-sm"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', padding: '0.45rem 0.65rem', fontSize: '0.78rem' }}
+              aria-label="Toggle sort direction"
+              title={`Sort direction: ${direction}`}
+            >
+              <ArrowUpDown size={13} />
+              {direction}
+            </button>
           </div>
         </div>
 
@@ -689,13 +828,18 @@ export const OperatorIncidentView: React.FC = () => {
               padding: '0.875rem 1.25rem',
               borderTop: '1px solid var(--border-color)',
               fontSize: '0.8125rem',
-              color: 'var(--text-muted)'
+              color: 'var(--text-muted)',
+              flexWrap: 'wrap',
+              gap: '0.75rem'
             }}>
               <div>
-                <span>Showing <strong style={{ color: 'var(--text-main)', fontFamily: 'var(--font-mono)' }}>{startCount}</strong> to <strong style={{ color: 'var(--text-main)', fontFamily: 'var(--font-mono)' }}>{endCount}</strong> of <strong style={{ color: 'var(--text-main)', fontFamily: 'var(--font-mono)' }}>{filteredIncidents.length}</strong> incidents</span>
+                <span>Showing <strong style={{ color: 'var(--text-main)', fontFamily: 'var(--font-mono)' }}>{startCount}</strong> to <strong style={{ color: 'var(--text-main)', fontFamily: 'var(--font-mono)' }}>{endCount}</strong> of <strong style={{ color: 'var(--text-main)', fontFamily: 'var(--font-mono)' }}>{pageMeta.totalElements}</strong> incidents</span>
               </div>
               {totalPages > 1 && (
-                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <span style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', marginRight: '0.25rem' }}>
+                    Page {page + 1} of {totalPages}
+                  </span>
                   <button
                     onClick={() => setPage(p => Math.max(0, p - 1))}
                     disabled={page === 0}

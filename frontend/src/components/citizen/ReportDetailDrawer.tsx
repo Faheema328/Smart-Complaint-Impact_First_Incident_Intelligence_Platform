@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { IncidentDetailResponse, StatusHistoryResponse, CommentItem, IncidentAttachment } from '../../types';
 import {
   isLinkedReportTarget,
+  resolveCitizenResolutionProof,
   resolveDrawerPriority,
   TrackableReportItem
 } from '../../utils/citizenTracking';
@@ -74,6 +75,10 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
   const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
   const [previewBlobs, setPreviewBlobs] = useState<Record<string, string>>({});
   const [loadingPreviews, setLoadingPreviews] = useState<Record<string, boolean>>({});
+  const [proofDownloading, setProofDownloading] = useState<boolean>(false);
+  const [proofPreviewUrl, setProofPreviewUrl] = useState<string | null>(null);
+  const [proofPreviewLoading, setProofPreviewLoading] = useState<boolean>(false);
+  const [proofError, setProofError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Prevent background-page scrolling while drawer is open
@@ -348,6 +353,14 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
     };
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (proofPreviewUrl) {
+        URL.revokeObjectURL(proofPreviewUrl);
+      }
+    };
+  }, [proofPreviewUrl]);
+
   const formatBytes = (bytes?: number) => {
     if (!bytes || bytes <= 0) return '0 B';
     const k = 1024;
@@ -468,6 +481,51 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
   const finalResolutionSummary = detail?.resolutionSummary || detail?.resolutionRecord?.resolutionSummary || target.resolutionNotes || (target as any).resolutionSummary;
   const finalRootCause = detail?.rootCause || detail?.resolutionRecord?.rootCause;
   const finalResolvedAt = detail?.resolvedAt || detail?.resolutionRecord?.resolvedAt || target.resolvedAt;
+  const resolutionProof = resolveCitizenResolutionProof(detail, attachments);
+
+  const handleDownloadProof = async () => {
+    if (resolutionProof.kind !== 'attachment' || proofDownloading) return;
+    setProofDownloading(true);
+    setProofError(null);
+    try {
+      const blob = await attachmentApi.downloadAttachmentBlob(resolutionProof.attachmentId);
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = resolutionProof.attachment?.fileName || `resolution-proof-${resolutionProof.attachmentId.slice(0, 8)}`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    } catch (err: any) {
+      setProofError(parseApiError(err) || 'Failed to download resolution proof');
+    } finally {
+      setProofDownloading(false);
+    }
+  };
+
+  const handleToggleProofPreview = async () => {
+    if (resolutionProof.kind !== 'attachment') return;
+    if (proofPreviewUrl) {
+      URL.revokeObjectURL(proofPreviewUrl);
+      setProofPreviewUrl(null);
+      return;
+    }
+    setProofPreviewLoading(true);
+    setProofError(null);
+    try {
+      const blob = await attachmentApi.downloadAttachmentBlob(resolutionProof.attachmentId);
+      if (blob.type && !blob.type.startsWith('image/')) {
+        setProofError('Inline preview is available only for image proofs. Use Download Resolution Proof.');
+        return;
+      }
+      setProofPreviewUrl(URL.createObjectURL(blob));
+    } catch (err: any) {
+      setProofError(parseApiError(err) || 'Failed to preview resolution proof');
+    } finally {
+      setProofPreviewLoading(false);
+    }
+  };
 
   return (
     <div
@@ -1205,6 +1263,68 @@ export const ReportDetailDrawer: React.FC<Props> = ({ incident, report, onClose 
                     </p>
                   </div>
                 )}
+
+                <div style={{ paddingTop: '0.5rem', borderTop: '1px solid rgba(16, 185, 129, 0.2)' }}>
+                  <div style={{ fontSize: '0.6875rem', fontWeight: 700, color: 'var(--text-subtle)', marginBottom: '0.35rem' }}>
+                    VERIFICATION PROOF
+                  </div>
+                  {resolutionProof.kind === 'attachment' ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={handleDownloadProof}
+                          disabled={proofDownloading}
+                          className="btn btn-secondary btn-sm"
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.75rem' }}
+                        >
+                          <Download size={13} />
+                          <span>{proofDownloading ? 'Downloading Proof...' : 'Download Resolution Proof'}</span>
+                        </button>
+                        {(!resolutionProof.attachment || isImageFile(resolutionProof.attachment)) && (
+                          <button
+                            type="button"
+                            onClick={handleToggleProofPreview}
+                            disabled={proofPreviewLoading}
+                            className="btn btn-secondary btn-sm"
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.75rem' }}
+                          >
+                            <Eye size={13} />
+                            <span>{proofPreviewLoading ? 'Loading Preview...' : (proofPreviewUrl ? 'Hide Proof' : 'Preview Proof')}</span>
+                          </button>
+                        )}
+                        <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                          {resolutionProof.label}
+                        </span>
+                      </div>
+                      {proofPreviewUrl && (
+                        <div style={{ marginTop: '0.25rem', borderRadius: '8px', overflow: 'hidden', border: '1px solid rgba(16, 185, 129, 0.25)', backgroundColor: 'rgba(15, 23, 42, 0.65)' }}>
+                          <img
+                            src={proofPreviewUrl}
+                            alt="Verified incident resolution proof"
+                            style={{ display: 'block', maxWidth: '100%', maxHeight: '220px', objectFit: 'contain', margin: '0 auto' }}
+                          />
+                        </div>
+                      )}
+                      {proofError && (
+                        <span style={{ fontSize: '0.72rem', color: '#FCA5A5' }}>{proofError}</span>
+                      )}
+                    </div>
+                  ) : resolutionProof.kind === 'external' ? (
+                    <a
+                      href={resolutionProof.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ fontSize: '0.78rem', color: 'var(--accent-cyan)', wordBreak: 'break-all' }}
+                    >
+                      View Verification Proof
+                    </a>
+                  ) : (
+                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                      No resolution proof attachment was provided.
+                    </span>
+                  )}
+                </div>
               </div>
             )}
 

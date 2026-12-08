@@ -257,14 +257,14 @@ export const OperationsAnalyticsView: React.FC<OperationsAnalyticsViewProps> = (
     try {
       const [analyticsRes, incidentsRes] = await Promise.allSettled([
         analyticsApi.getOperationsAnalytics(),
-        incidentApi.getIncidents({ page: 0, size: 100 })
+        incidentApi.fetchAllIncidentPages({}, 50)
       ]);
 
       if (analyticsRes.status === 'fulfilled') {
         setAnalyticsData(analyticsRes.value);
       }
       if (incidentsRes.status === 'fulfilled') {
-        const raw = incidentsRes.value.data;
+        const raw = incidentsRes.value;
         setIncidents(Array.isArray(raw) ? raw : []);
       }
     } catch (err) {

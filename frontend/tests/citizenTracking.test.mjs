@@ -4,6 +4,7 @@ import {
   calculateCitizenMetrics,
   isLinkedReportTarget,
   normalizeCitizenReport,
+  resolveCitizenResolutionProof,
   resolveDrawerPriority
 } from '../src/utils/citizenTracking.ts';
 import { formatIncidentId } from '../src/utils/formatters.ts';
@@ -209,4 +210,114 @@ test('resolveDrawerPriority prioritizes detail.currentPriority and keeps unlinke
     score: null,
     level: null
   });
+});
+
+test('resolves citizen resolution proof from uploaded attachment URL, fallback attachment, and blocks internal storage leaks', () => {
+  const attachments = [
+    {
+      id: 'att-901',
+      incidentId: 'inc-1',
+      fileName: 'fixed-breaker.jpg',
+      contentType: 'image/jpeg',
+      description: 'Resolution proof photo',
+      downloadUrl: '/api/v1/attachments/att-901/download',
+      createdAt: '2026-12-08T00:00:00Z'
+    }
+  ];
+
+  // Matches attachment ID inside resolutionRecord.proofImageUrl
+  const fromDownloadUrl = resolveCitizenResolutionProof(
+    {
+      id: 'inc-1',
+      title: 'Outage',
+      description: 'Fixed',
+      categoryId: 'c1',
+      locationId: 'l1',
+      priorityScore: 80,
+      priorityLevel: 'HIGH',
+      currentStatus: 'RESOLVED',
+      resolutionRecord: {
+        resolutionSummary: 'Breaker replaced',
+        proofImageUrl: '/api/v1/attachments/att-901/download'
+      }
+    },
+    attachments
+  );
+  assert.deepEqual(fromDownloadUrl, {
+    kind: 'attachment',
+    attachmentId: 'att-901',
+    label: 'fixed-breaker.jpg',
+    attachment: attachments[0]
+  });
+
+  // Blocks raw Supabase/S3 storage URL and falls back to uploaded proof attachment
+  const blockedPrivateStorage = resolveCitizenResolutionProof(
+    {
+      id: 'inc-1',
+      title: 'Outage',
+      description: 'Fixed',
+      categoryId: 'c1',
+      locationId: 'l1',
+      priorityScore: 80,
+      priorityLevel: 'HIGH',
+      currentStatus: 'RESOLVED',
+      resolutionRecord: {
+        resolutionSummary: 'Breaker replaced',
+        proofImageUrl: 'https://demo.storage.supabase.co/storage/v1/s3/private-bucket/proof.jpg'
+      }
+    },
+    attachments
+  );
+  assert.deepEqual(blockedPrivateStorage, {
+    kind: 'attachment',
+    attachmentId: 'att-901',
+    label: 'fixed-breaker.jpg',
+    attachment: attachments[0]
+  });
+
+  // Allows safe external https URL when no internal storage leak exists
+  const safeExternal = resolveCitizenResolutionProof(
+    {
+      id: 'inc-1',
+      title: 'Outage',
+      description: 'Fixed',
+      categoryId: 'c1',
+      locationId: 'l1',
+      priorityScore: 80,
+      priorityLevel: 'HIGH',
+      currentStatus: 'RESOLVED',
+      resolutionRecord: {
+        resolutionSummary: 'Breaker replaced',
+        proofImageUrl: 'https://portal.campus.edu/reports/proof-123.jpg'
+      }
+    },
+    []
+  );
+  assert.deepEqual(safeExternal, {
+    kind: 'external',
+    url: 'https://portal.campus.edu/reports/proof-123.jpg'
+  });
+
+  // Cleanly reports none when no proof exists or private URL has no safe fallback attachment
+  assert.deepEqual(resolveCitizenResolutionProof(null, []), { kind: 'none' });
+  assert.deepEqual(
+    resolveCitizenResolutionProof(
+      {
+        id: 'inc-1',
+        title: 'Outage',
+        description: 'Fixed',
+        categoryId: 'c1',
+        locationId: 'l1',
+        priorityScore: 80,
+        priorityLevel: 'HIGH',
+        currentStatus: 'RESOLVED',
+        resolutionRecord: {
+          resolutionSummary: 'Done',
+          proofImageUrl: 's3://internal-bucket/secret.png'
+        }
+      },
+      []
+    ),
+    { kind: 'none' }
+  );
 });

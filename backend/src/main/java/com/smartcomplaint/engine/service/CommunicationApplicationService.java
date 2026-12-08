@@ -76,15 +76,15 @@ public class CommunicationApplicationService {
             }
         }
 
-        // Role-based logic
-        if (currentUser.getRole() == Role.ROLE_USER) {
-            // Citizen ownership check
-            boolean isReporter = reportRepository.findByIncidentId(incidentId).stream()
-                .anyMatch(r -> r.getReporter() != null && currentUser.getId().equals(r.getReporter().getId()));
-            if (!isReporter) {
-                throw new AccessDeniedException("You are not authorized to post messages on this incident");
-            }
+        // Authorization & role-based behavior
+        verifyIncidentCommentAccess(
+            currentUser,
+            incident,
+            "You are not authorized to post messages on this incident",
+            "Operators are only permitted to post comments on incidents assigned to them"
+        );
 
+        if (currentUser.getRole() == Role.ROLE_USER) {
             // Citizens can NEVER post internal staff notes
             isInternal = false;
 
@@ -99,10 +99,10 @@ public class CommunicationApplicationService {
                 );
             }
         } else {
-            // Operator / Admin
+            // Admin or assigned Operator
             isInternal = request.isInternal();
 
-            // If operator asks for clarification and not internal, notify reporting citizens
+            // If staff asks for clarification and not internal, notify reporting citizens
             if (!isInternal && "CLARIFICATION_REQUEST".equalsIgnoreCase(messageType)) {
                 List<Report> linkedReports = reportRepository.findByIncidentId(incidentId);
                 for (Report r : linkedReports) {
@@ -130,24 +130,49 @@ public class CommunicationApplicationService {
         User currentUser = currentUserService.getCurrentUser()
             .orElseThrow(() -> new AccessDeniedException("Authentication required"));
 
-        if (!incidentRepository.existsById(incidentId)) {
-            throw new InvalidRequestException("Incident not found with ID: " + incidentId);
-        }
+        Incident incident = incidentRepository.findById(incidentId)
+            .orElseThrow(() -> new InvalidRequestException("Incident not found with ID: " + incidentId));
 
-        // If Citizen: verify ownership and hide internal notes
+        verifyIncidentCommentAccess(
+            currentUser,
+            incident,
+            "You are not authorized to view communications for this incident",
+            "Operators are only permitted to view communications for incidents assigned to them"
+        );
+
+        // Citizens see only external messages; Admin & assigned Operator see all communications
         if (currentUser.getRole() == Role.ROLE_USER) {
-            boolean isReporter = reportRepository.findByIncidentId(incidentId).stream()
-                .anyMatch(r -> r.getReporter() != null && currentUser.getId().equals(r.getReporter().getId()));
-            if (!isReporter) {
-                throw new AccessDeniedException("You are not authorized to view communications for this incident");
-            }
             return commentRepository.findByIncidentIdAndIsInternalFalseOrderByCreatedAtAsc(incidentId)
                 .stream().map(this::toResponse).collect(Collectors.toList());
         }
 
-        // Operators & Admins see all communications (both external and internal)
         return commentRepository.findByIncidentIdOrderByCreatedAtAsc(incidentId)
             .stream().map(this::toResponse).collect(Collectors.toList());
+    }
+
+    private void verifyIncidentCommentAccess(
+            User currentUser,
+            Incident incident,
+            String citizenDeniedMessage,
+            String operatorDeniedMessage) {
+        if (currentUser.getRole() == Role.ROLE_ADMIN) {
+            return;
+        }
+        if (currentUser.getRole() == Role.ROLE_OPERATOR) {
+            if (incident.getAssignedUser() == null || !currentUser.getId().equals(incident.getAssignedUser().getId())) {
+                throw new AccessDeniedException(operatorDeniedMessage);
+            }
+            return;
+        }
+        if (currentUser.getRole() == Role.ROLE_USER) {
+            boolean isReporter = reportRepository.findByIncidentId(incident.getId()).stream()
+                .anyMatch(r -> r.getReporter() != null && currentUser.getId().equals(r.getReporter().getId()));
+            if (!isReporter) {
+                throw new AccessDeniedException(citizenDeniedMessage);
+            }
+            return;
+        }
+        throw new AccessDeniedException(operatorDeniedMessage);
     }
 
     public CommentResponse toResponse(Comment c) {

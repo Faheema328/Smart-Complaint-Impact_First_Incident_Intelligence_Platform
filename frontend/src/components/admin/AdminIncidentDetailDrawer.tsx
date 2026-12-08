@@ -1299,7 +1299,7 @@ export const AdminIncidentDetailDrawer: React.FC<Props> = ({
           )}
 
           {/* Assign / Reassign Button */}
-          {onAssign && !isClosed && (
+          {onAssign && !isClosed && !isResolved && (
             <button
               onClick={() => onAssign(activeId)}
               className={isResolved || isInProgress ? 'btn btn-secondary' : 'btn btn-primary'}

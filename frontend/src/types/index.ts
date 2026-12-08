@@ -313,10 +313,17 @@ export interface OperationsAnalyticsResponse {
 }
 
 export interface OperatorWorkloadResponse {
-  operatorId: number;
-  operatorName: string;
-  activeIncidentsCount: number;
-  resolvedIncidentsCount: number;
+  operator?: UserSummaryResponse;
+  myAssignedIncidentsCount?: number;
+  criticalHighCount?: number;
+  inProgressCount?: number;
+  awaitingActionCount?: number;
+  recentlyResolvedCount?: number;
+  assignedIncidents?: IncidentSummaryResponse[];
+  operatorId?: number | string;
+  operatorName?: string;
+  activeIncidentsCount?: number;
+  resolvedIncidentsCount?: number;
 }
 
 export interface AuditLogResponse {
@@ -392,3 +399,41 @@ export interface CommentItem {
 export type Incident = IncidentSummaryResponse;
 export type UserRole = 'ROLE_ADMIN' | 'ROLE_OPERATOR' | 'ROLE_USER';
 export type ViewMode = 'landing' | 'citizen-report' | 'admin-queue' | 'admin-staff' | 'admin-analytics' | 'operator-incidents' | 'health';
+
+export interface PageMetadata {
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
+
+export interface PaginatedResponse<T> {
+  data: T[];
+  page: PageMetadata;
+}
+
+export type SortDirection = 'ASC' | 'DESC';
+
+export interface IncidentQueryParams {
+  page?: number;
+  size?: number;
+  sortBy?: string;
+  direction?: SortDirection;
+  status?: string;
+  priorityLevel?: string;
+  categoryId?: string | number;
+  locationId?: string | number;
+  search?: string;
+}
+
+export interface ReportQueryParams {
+  page?: number;
+  size?: number;
+  sortBy?: string;
+  direction?: SortDirection;
+  status?: string;
+  categoryId?: string | number;
+  locationId?: string | number;
+  incidentId?: string;
+  search?: string;
+}

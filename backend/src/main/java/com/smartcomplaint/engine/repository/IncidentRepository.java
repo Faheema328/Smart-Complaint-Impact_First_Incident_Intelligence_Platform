@@ -5,6 +5,7 @@ import com.smartcomplaint.engine.model.enums.IncidentStatus;
 import com.smartcomplaint.engine.model.enums.PriorityLevel;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.stereotype.Repository;
 
@@ -13,7 +14,7 @@ import java.util.List;
 import java.util.UUID;
 
 @Repository
-public interface IncidentRepository extends JpaRepository<Incident, UUID> {
+public interface IncidentRepository extends JpaRepository<Incident, UUID>, JpaSpecificationExecutor<Incident> {
     List<Incident> findByCurrentStatus(IncidentStatus status);
     @EntityGraph(attributePaths = {"category"})
     List<Incident> findByCurrentStatusIn(Collection<IncidentStatus> statuses);

@@ -5,24 +5,35 @@ import com.smartcomplaint.engine.dto.response.*;
 import com.smartcomplaint.engine.engine.clustering.IncidentClusteringService;
 import com.smartcomplaint.engine.engine.heap.HeapSnapshot;
 import com.smartcomplaint.engine.engine.service.IncidentPriorityService;
+import com.smartcomplaint.engine.exception.InvalidRequestException;
 import com.smartcomplaint.engine.exception.ResourceNotFoundException;
 import com.smartcomplaint.engine.mapper.EntityMapper;
 import com.smartcomplaint.engine.model.entity.*;
 import com.smartcomplaint.engine.model.enums.ReportStatus;
 import com.smartcomplaint.engine.repository.*;
+import jakarta.persistence.criteria.JoinType;
+import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 @Service
 public class ReportApplicationService {
+
+    private static final Set<String> ALLOWED_SORT_FIELDS = Set.of(
+            "createdAt", "updatedAt", "title", "status",
+            "userReportedSeverity", "userReportedUrgency", "estimatedAffectedPeople");
 
     private final ReportRepository reportRepository;
     private final CategoryRepository categoryRepository;
@@ -159,6 +170,12 @@ public class ReportApplicationService {
 
         ReportResponse reportResponse = mapper.toReportResponse(savedReport);
         IncidentSummaryResponse incidentResponse = mapper.toIncidentSummaryResponse(masterIncident);
+        boolean isStaffSubmitter = currentUser != null
+            && (currentUser.getRole() == com.smartcomplaint.engine.model.enums.Role.ROLE_ADMIN
+                || currentUser.getRole() == com.smartcomplaint.engine.model.enums.Role.ROLE_OPERATOR);
+        if (!isStaffSubmitter && reporter != null) {
+            incidentResponse.setCitizen(mapper.toUserSummaryResponse(reporter));
+        }
         ClusteringDecisionResponse clusteringResponse = mapper.toClusteringDecisionResponse(clusteringDecision);
         PriorityBreakdownResponse priorityResponse = latestAssessment.map(mapper::toPriorityBreakdownResponse)
             .orElseGet(() -> new PriorityBreakdownResponse(
@@ -224,40 +241,79 @@ public class ReportApplicationService {
 
     @Transactional(readOnly = true)
     public Page<ReportResponse> getReports(Pageable pageable, ReportStatus status, UUID categoryId, UUID locationId, UUID incidentId) {
+        return getReports(pageable, status, categoryId, locationId, incidentId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<ReportResponse> getReports(Pageable pageable, ReportStatus status, UUID categoryId, UUID locationId, UUID incidentId, String search) {
+        Sort sort = pageable.getSort();
+        if (sort.isUnsorted()) {
+            sort = Sort.by(Sort.Direction.DESC, "createdAt");
+        } else {
+            for (Sort.Order order : sort) {
+                if (!ALLOWED_SORT_FIELDS.contains(order.getProperty())) {
+                    throw new InvalidRequestException("Invalid sort property: " + order.getProperty()
+                            + ". Allowed sort fields: " + ALLOWED_SORT_FIELDS);
+                }
+            }
+        }
+
+        Sort effectiveSort = sort;
+        if (effectiveSort.getOrderFor("id") == null) {
+            effectiveSort = effectiveSort.and(Sort.by(Sort.Direction.ASC, "id"));
+        }
+
+        Pageable effectivePageable = PageRequest.of(
+                Math.max(0, pageable.getPageNumber()),
+                Math.max(1, Math.min(pageable.getPageSize(), 100)),
+                effectiveSort
+        );
+
         UUID currentUserId = currentUserService.getCurrentUserId();
         boolean isStaff = currentUserService.isCurrentUserAdminOrOperator();
 
-        if (incidentId == null && status == null && categoryId == null && locationId == null) {
+        Specification<Report> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
             if (currentUserId != null && !isStaff) {
-                return reportRepository.findByReporterId(currentUserId, pageable).map(mapper::toReportResponse);
+                predicates.add(cb.equal(root.get("reporter").get("id"), currentUserId));
             }
-            return reportRepository.findAll(pageable).map(mapper::toReportResponse);
-        }
+            if (incidentId != null) {
+                predicates.add(cb.equal(root.get("incident").get("id"), incidentId));
+            }
+            if (status != null) {
+                predicates.add(cb.equal(root.get("status"), status));
+            }
+            if (categoryId != null) {
+                predicates.add(cb.equal(root.get("category").get("id"), categoryId));
+            }
+            if (locationId != null) {
+                predicates.add(cb.equal(root.get("location").get("id"), locationId));
+            }
+            if (search != null && !search.trim().isEmpty()) {
+                String pattern = buildLikePattern(search.trim());
+                var categoryJoin = root.join("category", JoinType.LEFT);
+                var locationJoin = root.join("location", JoinType.LEFT);
+                var incidentJoin = root.join("incident", JoinType.LEFT);
+                predicates.add(cb.or(
+                        cb.like(cb.lower(cb.coalesce(root.get("title"), "")), pattern, '\\'),
+                        cb.like(cb.lower(cb.coalesce(root.get("description"), "")), pattern, '\\'),
+                        cb.like(cb.lower(cb.coalesce(categoryJoin.get("name"), "")), pattern, '\\'),
+                        cb.like(cb.lower(cb.coalesce(locationJoin.get("name"), "")), pattern, '\\'),
+                        cb.like(cb.lower(cb.coalesce(incidentJoin.get("displayId"), "")), pattern, '\\'),
+                        cb.like(cb.lower(cb.coalesce(incidentJoin.get("title"), "")), pattern, '\\')
+                ));
+            }
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
 
-        List<Report> reports;
-        if (incidentId != null) {
-            reports = reportRepository.findByIncidentId(incidentId);
-        } else if (status != null) {
-            reports = reportRepository.findByStatus(status);
-        } else if (categoryId != null && locationId != null) {
-            reports = reportRepository.findByCategoryIdAndLocationId(categoryId, locationId);
-        } else {
-            reports = reportRepository.findAll();
-        }
+        return reportRepository.findAll(spec, effectivePageable).map(mapper::toReportResponse);
+    }
 
-        if (currentUserId != null && !isStaff) {
-            reports = reports.stream()
-                .filter(r -> r.getReporter() != null && currentUserId.equals(r.getReporter().getId()))
-                .collect(Collectors.toList());
-        }
-
-        int start = (int) pageable.getOffset();
-        int end = Math.min(start + pageable.getPageSize(), reports.size());
-
-        List<ReportResponse> pageContent = (start <= reports.size()) ?
-            reports.subList(start, end).stream().map(mapper::toReportResponse).collect(Collectors.toList()) :
-            List.of();
-
-        return new PageImpl<>(pageContent, pageable, reports.size());
+    private String buildLikePattern(String rawSearch) {
+        String escaped = rawSearch.toLowerCase(Locale.ROOT)
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
+        return "%" + escaped + "%";
     }
 }

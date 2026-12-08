@@ -220,4 +220,85 @@ class ReportApiControllerTests {
             .andExpect(jsonPath("$.data.priorityScore").value(nullValue()))
             .andExpect(jsonPath("$.data.priorityLevel").value(nullValue()));
     }
+
+    @Test
+    @DisplayName("GET /api/v1/reports — Supports combined filters, sorting, pagination boundaries, and strict citizen isolation")
+    void testGetReportsCombinedFiltersSortingPaginationAndCitizenIsolation() throws Exception {
+        Category networkCategory = categoryRepository.save(new Category("NET_API", "Network API", "Wi-Fi", 1.3));
+        User otherCitizen = userRepository.save(new User("other_citizen_filter@campus.edu", "pass", "Other Citizen", Role.ROLE_USER));
+
+        Report rLow = reportRepository.save(new Report(reporter, "Valve Alpha Low", "Corridor valve noise", category, location, 3, 4, 2, false));
+        rLow.setStatus(ReportStatus.LINKED);
+
+        Report rHigh = reportRepository.save(new Report(reporter, "Valve Bravo High", "Corridor valve leak", category, location, 9, 8, 12, true));
+        rHigh.setStatus(ReportStatus.LINKED);
+
+        Report rMid = reportRepository.save(new Report(reporter, "Valve Charlie Mid", "Corridor valve pressure", category, location, 6, 5, 5, false));
+        rMid.setStatus(ReportStatus.LINKED);
+
+        Report rWrongStatus = reportRepository.save(new Report(reporter, "Valve Submitted Only", "Corridor valve check", category, location, 10, 9, 20, true));
+        rWrongStatus.setStatus(ReportStatus.SUBMITTED);
+
+        Report rWrongCategory = reportRepository.save(new Report(reporter, "Valve Wi-Fi Box", "Corridor valve router", networkCategory, location, 10, 9, 20, false));
+        rWrongCategory.setStatus(ReportStatus.LINKED);
+
+        Report rOtherUser = reportRepository.save(new Report(otherCitizen, "Valve Other Citizen", "Corridor valve leak", category, location, 10, 10, 40, true));
+        rOtherUser.setStatus(ReportStatus.LINKED);
+
+        CustomUserDetails citizenPrincipal = new CustomUserDetails(reporter);
+
+        // Combined filters + sorting by userReportedSeverity DESC + page 0 size 2 -> [rHigh (9), rMid (6)]
+        mockMvc.perform(get("/api/v1/reports")
+                .with(user(citizenPrincipal))
+                .param("status", "LINKED")
+                .param("categoryId", category.getId().toString())
+                .param("locationId", location.getId().toString())
+                .param("search", "valve")
+                .param("sortBy", "userReportedSeverity")
+                .param("direction", "DESC")
+                .param("page", "0")
+                .param("size", "2"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.page.page").value(0))
+            .andExpect(jsonPath("$.page.size").value(2))
+            .andExpect(jsonPath("$.page.totalElements").value(3))
+            .andExpect(jsonPath("$.page.totalPages").value(2))
+            .andExpect(jsonPath("$.data", hasSize(2)))
+            .andExpect(jsonPath("$.data[0].id").value(rHigh.getId().toString()))
+            .andExpect(jsonPath("$.data[1].id").value(rMid.getId().toString()))
+            .andExpect(jsonPath("$.data[?(@.title=='Valve Other Citizen')]").isEmpty());
+
+        // Page 1 returns remaining item [rLow (3)]
+        mockMvc.perform(get("/api/v1/reports")
+                .with(user(citizenPrincipal))
+                .param("status", "LINKED")
+                .param("categoryId", category.getId().toString())
+                .param("locationId", location.getId().toString())
+                .param("search", "valve")
+                .param("sortBy", "userReportedSeverity")
+                .param("direction", "DESC")
+                .param("page", "1")
+                .param("size", "2"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.page.page").value(1))
+            .andExpect(jsonPath("$.page.totalElements").value(3))
+            .andExpect(jsonPath("$.data", hasSize(1)))
+            .andExpect(jsonPath("$.data[0].id").value(rLow.getId().toString()));
+
+        // Invalid sort property rejected with 400
+        mockMvc.perform(get("/api/v1/reports")
+                .with(user(citizenPrincipal))
+                .param("sortBy", "nonExistentSortField"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"));
+
+        // Unmatched query returns clean empty page metadata
+        mockMvc.perform(get("/api/v1/reports")
+                .with(user(citizenPrincipal))
+                .param("search", "nonexistent_report_token_xyz"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data", hasSize(0)))
+            .andExpect(jsonPath("$.page.totalElements").value(0))
+            .andExpect(jsonPath("$.page.totalPages").value(0));
+    }
 }

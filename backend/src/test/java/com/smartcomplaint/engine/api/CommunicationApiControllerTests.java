@@ -60,10 +60,12 @@ class CommunicationApiControllerTests {
     private User citizenA;
     private User citizenB;
     private User operator;
+    private User otherOperator;
     private User admin;
     private String tokenCitizenA;
     private String tokenCitizenB;
     private String tokenOperator;
+    private String tokenOtherOperator;
     private String tokenAdmin;
     private Category category;
     private Location location;
@@ -74,11 +76,13 @@ class CommunicationApiControllerTests {
         citizenA = userRepository.save(new User("comm_citizen_a@campus.edu", "pass123", "Citizen Comm A", Role.ROLE_USER));
         citizenB = userRepository.save(new User("comm_citizen_b@campus.edu", "pass123", "Citizen Comm B", Role.ROLE_USER));
         operator = userRepository.save(new User("comm_operator@campus.edu", "pass123", "Operator Comm", Role.ROLE_OPERATOR));
+        otherOperator = userRepository.save(new User("comm_other_operator@campus.edu", "pass123", "Other Operator Comm", Role.ROLE_OPERATOR));
         admin = userRepository.save(new User("comm_admin@campus.edu", "pass123", "Admin Comm", Role.ROLE_ADMIN));
 
         tokenCitizenA = jwtService.generateToken(citizenA);
         tokenCitizenB = jwtService.generateToken(citizenB);
         tokenOperator = jwtService.generateToken(operator);
+        tokenOtherOperator = jwtService.generateToken(otherOperator);
         tokenAdmin = jwtService.generateToken(admin);
 
         category = categoryRepository.save(new Category("COMM_CAT", "Communication Test Category", "Desc", 1.2));
@@ -97,6 +101,8 @@ class CommunicationApiControllerTests {
         );
         ImpactRippleResponse ripple = reportApplicationService.submitReport(reportReq);
         incidentA = incidentRepository.findById(ripple.getIncident().getId()).orElseThrow();
+        incidentA.setAssignedUser(operator);
+        incidentA = incidentRepository.save(incidentA);
     }
 
     @Test
@@ -291,6 +297,31 @@ class CommunicationApiControllerTests {
                 .header("Authorization", "Bearer " + tokenCitizenA)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(crossRefPayload))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
+    }
+
+    @Test
+    @DisplayName("12. Unassigned Operator Guard — Unassigned operator receives 403 reading or posting comments")
+    void testUnassignedOperatorCannotReadOrPostComments() throws Exception {
+        mockMvc.perform(get("/api/v1/incidents/{id}/comments", incidentA.getId())
+                .header("Authorization", "Bearer " + tokenOtherOperator))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
+
+        String publicPayload = "{\"content\":\"Unauthorized operator message\",\"isInternal\":false,\"messageType\":\"MESSAGE\"}";
+        mockMvc.perform(post("/api/v1/incidents/{id}/comments", incidentA.getId())
+                .header("Authorization", "Bearer " + tokenOtherOperator)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(publicPayload))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
+
+        String internalPayload = "{\"content\":\"Unauthorized operator internal note\",\"isInternal\":true,\"messageType\":\"MESSAGE\"}";
+        mockMvc.perform(post("/api/v1/incidents/{id}/comments", incidentA.getId())
+                .header("Authorization", "Bearer " + tokenOtherOperator)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(internalPayload))
             .andExpect(status().isForbidden())
             .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
     }

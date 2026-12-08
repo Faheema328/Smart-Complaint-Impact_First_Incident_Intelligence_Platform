@@ -983,8 +983,25 @@ export const IncidentDeepDiveModal: React.FC<Props> = ({
                 </div>
 
                 {/* Evidence Attachments & Citizen Communication Thread */}
-                {activeId && (
-                  <StaffEvidenceAndCommunicationPanel incidentId={activeId} />
+                {activeId && Boolean(detail || initialIncident) && (
+                  canManageStatus ? (
+                    <StaffEvidenceAndCommunicationPanel incidentId={activeId} />
+                  ) : (
+                    <div style={{
+                      padding: '0.9rem 1rem',
+                      borderRadius: '8px',
+                      border: '1px solid var(--border-color)',
+                      backgroundColor: 'var(--bg-secondary)',
+                      fontSize: '0.8rem',
+                      color: 'var(--text-muted)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.5rem'
+                    }}>
+                      <Lock size={14} style={{ color: 'var(--accent-cyan)', flexShrink: 0 }} />
+                      <span>Evidence attachments and internal communications are restricted to the assigned operator or administrators.</span>
+                    </div>
+                  )
                 )}
 
                 {/* Workflow & Operational Controls Section - Always Rendered in Content Stack */}
@@ -1321,7 +1338,7 @@ export const IncidentDeepDiveModal: React.FC<Props> = ({
                           </div>
                         </div>
 
-                        {resolutionRecord?.proofImageUrl && (
+                        {canManageStatus && resolutionRecord?.proofImageUrl && (
                           <div>
                             <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem', display: 'block', marginBottom: '0.15rem' }}>
                               Resolution Proof

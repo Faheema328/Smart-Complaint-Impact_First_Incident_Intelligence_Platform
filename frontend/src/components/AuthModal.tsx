@@ -1,7 +1,11 @@
 import React, { useState } from 'react';
 import { authApi, parseApiError } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { REGISTRATION_RULES, validateAndBuildRegistrationPayload } from '../utils/authValidation';
+import {
+  REGISTRATION_RULES,
+  validateAndBuildRegistrationPayload,
+  validateAndNormalizeLoginPayload
+} from '../utils/authValidation';
 import { X, Lock, LogIn, UserPlus, RefreshCw, ShieldAlert, AlertTriangle, Eye, EyeOff } from 'lucide-react';
 
 interface PasswordVisibilityButtonProps {
@@ -69,23 +73,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode = 'login', onC
 
     try {
       if (activeTab === 'login') {
-        const loginInput = identifier.trim();
-        if (!loginInput || !password) {
-          setError('Please enter both your username/email and password.');
+        const loginValidation = validateAndNormalizeLoginPayload({
+          identifier,
+          password,
+          isOperationsIngress
+        });
+
+        if (!loginValidation.valid || !loginValidation.payload) {
+          setError(loginValidation.error || 'Please enter a valid email address and password.');
           setIsLoading(false);
           return;
         }
 
-        let formattedEmail = loginInput.toLowerCase();
-        if (!formattedEmail.includes('@')) {
-          if (isOperationsIngress || formattedEmail === 'admin' || formattedEmail.startsWith('operator')) {
-            formattedEmail = formattedEmail + '@smartcomplaint.com';
-          } else {
-            formattedEmail = formattedEmail.replace(/[^a-z0-9]/g, '') + '@campus.edu';
-          }
-        }
-
-        const res = await authApi.login({ username: formattedEmail, password });
+        const res = await authApi.login({ username: loginValidation.payload.username, password });
         const tokenVal = res?.token || res?.accessToken;
         if (!res || !tokenVal) {
           throw new Error('Invalid username or password. Please try again.');
@@ -306,12 +306,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({ initialMode = 'login', onC
           {activeTab === 'login' ? (
             <>
               <div>
-                <label className="form-label" style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.375rem' }}>
-                  Name or Email
+                <label
+                  htmlFor="login-email"
+                  className="form-label"
+                  style={{ display: 'block', fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.375rem' }}
+                >
+                  {isOperationsIngress ? 'Staff Email or Handle' : 'Email Address'}
                 </label>
                 <input
-                  type="text"
-                  placeholder="Enter your name or email"
+                  id="login-email"
+                  type={isOperationsIngress ? 'text' : 'email'}
+                  placeholder={isOperationsIngress ? 'Enter staff email or handle (e.g. admin)' : 'you@example.com'}
+                  autoComplete="email"
                   value={identifier}
                   onChange={(e) => { setIdentifier(e.target.value); if (error) setError(null); }}
                   className="form-control"

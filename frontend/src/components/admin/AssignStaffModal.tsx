@@ -36,6 +36,8 @@ export const AssignStaffModal: React.FC<AssignStaffModalProps> = ({
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const isReassignment = Boolean(currentAssigneeName);
+  const currentStatusNormalized = String(incidentData?.currentStatus || incidentData?.status || '').toUpperCase();
+  const isAssignmentLocked = currentStatusNormalized === 'CLOSED' || currentStatusNormalized === 'RESOLVED';
   const formattedId = formatIncidentId(incidentId);
 
   // Prevent background-page scrolling while modal is open
@@ -104,7 +106,7 @@ export const AssignStaffModal: React.FC<AssignStaffModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedOperatorId || isSubmitting) return;
+    if (!selectedOperatorId || isSubmitting || isAssignmentLocked) return;
 
     setIsSubmitting(true);
     setSubmitError(null);
@@ -302,6 +304,16 @@ export const AssignStaffModal: React.FC<AssignStaffModalProps> = ({
           </div>
         )}
 
+        {isAssignmentLocked && (
+          <div style={{ marginBottom: '1.25rem' }}>
+            <StateBanner
+              type="warning"
+              title="Assignment Locked"
+              message={`Incidents in ${currentStatusNormalized} status cannot be assigned or reassigned.`}
+            />
+          </div>
+        )}
+
         {submitError && (
           <div style={{ marginBottom: '1.25rem' }}>
             <StateBanner type="error" title="Assignment Failed" message={submitError} />
@@ -420,7 +432,7 @@ export const AssignStaffModal: React.FC<AssignStaffModalProps> = ({
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={isSubmitting || !selectedOperatorId}
+                disabled={isSubmitting || !selectedOperatorId || isAssignmentLocked}
                 style={{
                   padding: '0.625rem 1.25rem',
                   fontSize: '0.875rem',

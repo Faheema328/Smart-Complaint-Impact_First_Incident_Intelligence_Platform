@@ -251,7 +251,19 @@ class OperationalWorkflowApiControllerTests {
                 .header("Authorization", "Bearer " + operatorToken)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(objectMapper.writeValueAsString(request)))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
+
+        // Operator cannot update status of an unassigned incident
+        testIncident.setAssignedUser(null);
+        incidentRepository.save(testIncident);
+
+        mockMvc.perform(post("/api/v1/incidents/" + testIncident.getId() + "/status")
+                .header("Authorization", "Bearer " + operatorToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error.code").value("FORBIDDEN"));
     }
 
     @Test
@@ -426,5 +438,78 @@ class OperationalWorkflowApiControllerTests {
                 .header("Authorization", "Bearer " + adminToken))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.data[?(@.incidentId=='" + testIncident.getId() + "')]").isEmpty());
+    }
+
+    @Test
+    @DisplayName("22. Terminal Lifecycle Protection: CLOSED incidents cannot be reopened or transitioned by admin or operator")
+    void closedIncidentIsTerminalForAdminAndOperator() throws Exception {
+        testIncident.setAssignedUser(operatorUser);
+        testIncident.setCurrentStatus(IncidentStatus.CLOSED);
+        incidentRepository.save(testIncident);
+
+        for (IncidentStatus targetStatus : new IncidentStatus[]{
+                IncidentStatus.REPORTED, IncidentStatus.TRIAGED, IncidentStatus.ASSIGNED,
+                IncidentStatus.IN_PROGRESS, IncidentStatus.RESOLVED, IncidentStatus.CLOSED}) {
+            UpdateStatusRequest req = new UpdateStatusRequest(targetStatus, "Attempt transition out of CLOSED", null, null, null);
+            mockMvc.perform(post("/api/v1/incidents/" + testIncident.getId() + "/status")
+                    .header("Authorization", "Bearer " + adminToken)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.error.message").value(org.hamcrest.Matchers.containsString("CLOSED")));
+
+            mockMvc.perform(post("/api/v1/incidents/" + testIncident.getId() + "/status")
+                    .header("Authorization", "Bearer " + operatorToken)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isForbidden());
+        }
+    }
+
+    @Test
+    @DisplayName("23. Lifecycle Assignment Guard: Reject assign/reassign on CLOSED and RESOLVED incidents while allowing active ones")
+    void closedAndResolvedIncidentsCannotBeAssignedOrReassigned() throws Exception {
+        AssignIncidentRequest assignReq = new AssignIncidentRequest(operatorUser.getId(), "Assign attempt");
+        AssignIncidentRequest reassignReq = new AssignIncidentRequest(operatorUser2.getId(), "Reassign attempt");
+
+        testIncident.setCurrentStatus(IncidentStatus.RESOLVED);
+        testIncident.setAssignedUser(operatorUser);
+        incidentRepository.save(testIncident);
+
+        mockMvc.perform(post("/api/v1/incidents/" + testIncident.getId() + "/assign")
+                .header("Authorization", "Bearer " + adminToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(assignReq)))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"))
+            .andExpect(jsonPath("$.error.message").value(org.hamcrest.Matchers.containsString("RESOLVED")));
+
+        mockMvc.perform(post("/api/v1/incidents/" + testIncident.getId() + "/reassign")
+                .header("Authorization", "Bearer " + adminToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(reassignReq)))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"))
+            .andExpect(jsonPath("$.error.message").value(org.hamcrest.Matchers.containsString("RESOLVED")));
+
+        testIncident.setCurrentStatus(IncidentStatus.CLOSED);
+        incidentRepository.save(testIncident);
+
+        mockMvc.perform(post("/api/v1/incidents/" + testIncident.getId() + "/assign")
+                .header("Authorization", "Bearer " + adminToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(assignReq)))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"))
+            .andExpect(jsonPath("$.error.message").value(org.hamcrest.Matchers.containsString("CLOSED")));
+
+        mockMvc.perform(post("/api/v1/incidents/" + testIncident.getId() + "/reassign")
+                .header("Authorization", "Bearer " + adminToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(reassignReq)))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error.code").value("INVALID_REQUEST"))
+            .andExpect(jsonPath("$.error.message").value(org.hamcrest.Matchers.containsString("CLOSED")));
     }
 }

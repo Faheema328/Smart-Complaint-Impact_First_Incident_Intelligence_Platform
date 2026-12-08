@@ -1,5 +1,6 @@
 import type {
   CitizenTrackedReport,
+  IncidentAttachment,
   IncidentDetailResponse,
   IncidentSummaryResponse,
   PriorityLevel
@@ -187,4 +188,69 @@ export function resolveDrawerPriority(
   }
 
   return { pending: false, score, level };
+}
+
+export type CitizenResolutionProof =
+  | {
+      kind: 'attachment';
+      attachmentId: string;
+      label: string;
+      attachment: IncidentAttachment | null;
+    }
+  | {
+      kind: 'external';
+      url: string;
+    }
+  | {
+      kind: 'none';
+    };
+
+const ATTACHMENT_DOWNLOAD_PATTERN = /\/attachments\/([^/?#]+)\/download/i;
+const PRIVATE_STORAGE_URL_PATTERN = /(\/storage\/v1\/s3|\.storage\.supabase\.co|^s3:\/\/|^file:\/\/)/i;
+
+/**
+ * Resolves resolution proof safely for citizen display without exposing raw internal
+ * storage keys, filesystem paths, or private S3/Supabase bucket URLs.
+ */
+export function resolveCitizenResolutionProof(
+  detail?: IncidentDetailResponse | null,
+  attachments: IncidentAttachment[] = []
+): CitizenResolutionProof {
+  const safeAttachments = Array.isArray(attachments) ? attachments : [];
+  const rawProofUrl = detail?.resolutionRecord?.proofImageUrl?.trim() ?? '';
+
+  if (rawProofUrl.length > 0) {
+    const attachmentMatch = rawProofUrl.match(ATTACHMENT_DOWNLOAD_PATTERN);
+    if (attachmentMatch && attachmentMatch[1]) {
+      const attachmentId = attachmentMatch[1];
+      const matchedAttachment =
+        safeAttachments.find((att) => String(att.id) === String(attachmentId)) ?? null;
+      return {
+        kind: 'attachment',
+        attachmentId,
+        label: matchedAttachment?.fileName || 'Uploaded Resolution Proof',
+        attachment: matchedAttachment
+      };
+    }
+
+    if (
+      /^https?:\/\//i.test(rawProofUrl) &&
+      !PRIVATE_STORAGE_URL_PATTERN.test(rawProofUrl)
+    ) {
+      return { kind: 'external', url: rawProofUrl };
+    }
+  }
+
+  const proofAttachment =
+    safeAttachments.find((att) => /resolution\s*proof/i.test(att.description || '')) ?? null;
+  if (proofAttachment?.id) {
+    return {
+      kind: 'attachment',
+      attachmentId: String(proofAttachment.id),
+      label: proofAttachment.fileName || 'Uploaded Resolution Proof',
+      attachment: proofAttachment
+    };
+  }
+
+  return { kind: 'none' };
 }

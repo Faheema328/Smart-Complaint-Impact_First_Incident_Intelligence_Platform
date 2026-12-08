@@ -13,6 +13,7 @@ import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -54,13 +55,21 @@ public class ReportController {
     public ResponseEntity<ApiResponse<List<ReportResponse>>> getReports(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
+            @RequestParam(defaultValue = "createdAt") String sortBy,
+            @RequestParam(defaultValue = "DESC") String direction,
             @RequestParam(required = false) ReportStatus status,
             @RequestParam(required = false) UUID categoryId,
             @RequestParam(required = false) UUID locationId,
-            @RequestParam(required = false) UUID incidentId) {
+            @RequestParam(required = false) UUID incidentId,
+            @RequestParam(required = false) String search) {
 
-        Pageable pageable = PageRequest.of(page, Math.min(size, 100));
-        Page<ReportResponse> reportPage = reportApplicationService.getReports(pageable, status, categoryId, locationId, incidentId);
+        Sort.Direction sortDirection = "ASC".equalsIgnoreCase(direction) ? Sort.Direction.ASC : Sort.Direction.DESC;
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(size, 100));
+        Pageable pageable = PageRequest.of(safePage, safeSize, Sort.by(sortDirection, sortBy));
+        Page<ReportResponse> reportPage = reportApplicationService.getReports(
+            pageable, status, categoryId, locationId, incidentId, search
+        );
 
         PageMetadata metadata = new PageMetadata(
             reportPage.getNumber(),

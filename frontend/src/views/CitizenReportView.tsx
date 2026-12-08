@@ -1,5 +1,13 @@
-import React, { useState, useEffect } from 'react';
-import { IncidentSummaryResponse, CitizenTrackedReport, CategoryResponse, LocationResponse, ImpactRippleResponse } from '../types';
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  IncidentSummaryResponse,
+  CitizenTrackedReport,
+  CategoryResponse,
+  LocationResponse,
+  ImpactRippleResponse,
+  PageMetadata,
+  SortDirection
+} from '../types';
 import { reportApi, incidentApi, referenceApi, notificationApi, parseApiError } from '../api/client';
 
 import { LoadingSkeleton } from '../components/common/LoadingSkeleton';
@@ -11,13 +19,14 @@ import { CitizenNotificationDrawer } from '../components/citizen/CitizenNotifica
 import { CitizenMetricsStrip } from '../components/citizen/CitizenMetricsStrip';
 import { CitizenImpactPreview } from '../components/citizen/CitizenImpactPreview';
 import { useAuth } from '../context/AuthContext';
-import { Send, RefreshCw, Cpu, Lock, Server, PlusCircle, Eye, ChevronLeft, ChevronRight, ShieldAlert, Sparkles, Layers, MapPin, Inbox, X, AlertTriangle, FileText, Activity, Filter, Bell } from 'lucide-react';
+import { Send, RefreshCw, Cpu, Lock, Server, PlusCircle, Eye, ChevronLeft, ChevronRight, ShieldAlert, Sparkles, Layers, MapPin, Inbox, X, AlertTriangle, FileText, Activity, Filter, Bell, ArrowUpDown } from 'lucide-react';
 import { formatIncidentId } from '../utils/formatters';
+import { clampPageIndex } from '../utils/pagination';
 
 export const CitizenReportView: React.FC = () => {
   const { user } = useAuth();
-  // 
   const [incidents, setIncidents] = useState<CitizenTrackedReport[]>([]);
+  const [metricsReports, setMetricsReports] = useState<CitizenTrackedReport[]>([]);
   const [categories, setCategories] = useState<CategoryResponse[]>([]);
   const [locations, setLocations] = useState<LocationResponse[]>([]);
   
@@ -53,25 +62,74 @@ export const CitizenReportView: React.FC = () => {
 
   // Queue table filters
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [locationFilter, setLocationFilter] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [sortBy, setSortBy] = useState<string>('createdAt');
+  const [direction, setDirection] = useState<SortDirection>('DESC');
   const [page, setPage] = useState(0);
   const pageSize = 10;
+  const [pageMeta, setPageMeta] = useState<PageMetadata>({
+    page: 0,
+    size: pageSize,
+    totalElements: 0,
+    totalPages: 0
+  });
+  const [refreshTick, setRefreshTick] = useState(0);
 
-  // Load citizen's own reports only
-  const loadData = async () => {
+  useEffect(() => {
+    const trimmed = searchTerm.trim();
+    if (!trimmed) {
+      setDebouncedSearch('');
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSearch(trimmed);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  const loadMetricsReports = useCallback(async () => {
+    try {
+      const allMyReports = await reportApi.fetchAllMyReports({}, 50);
+      setMetricsReports(Array.isArray(allMyReports) ? allMyReports : []);
+    } catch {
+      // Metrics fallback uses currently loaded page if background fetch fails
+    }
+  }, []);
+
+  // Load citizen's own paginated/filtered reports from server
+  const fetchPagedReports = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
-      // Use GET /v1/reports — permitted for ROLE_USER (citizens)
-      const myReports = await reportApi.getMyReports();
-      setIncidents(Array.isArray(myReports) ? myReports : []);
+      const res = await reportApi.getMyReports({
+        page,
+        size: pageSize,
+        sortBy,
+        direction,
+        status: statusFilter,
+        categoryId: categoryFilter,
+        locationId: locationFilter,
+        search: debouncedSearch
+      });
+      setIncidents(Array.isArray(res.data) ? res.data : []);
+      setPageMeta(res.page);
+      if (res.page.totalPages > 0 && page >= res.page.totalPages) {
+        setPage(clampPageIndex(page, res.page.totalPages));
+      }
       notificationApi.getUnreadCount().then(setUnreadCount).catch(() => {});
     } catch (err) {
       setError(parseApiError(err));
     } finally {
       setIsLoading(false);
     }
+  }, [page, pageSize, sortBy, direction, statusFilter, categoryFilter, locationFilter, debouncedSearch, refreshTick]);
+
+  const loadData = async () => {
+    setRefreshTick((t) => t + 1);
+    await loadMetricsReports();
   };
 
   // Load categories and locations independently.
@@ -101,12 +159,16 @@ export const CitizenReportView: React.FC = () => {
 
   useEffect(() => {
     loadReferenceData(); // independent
-    loadData();          // independent
+    loadMetricsReports();
     const pollInterval = setInterval(() => {
       notificationApi.getUnreadCount().then(setUnreadCount).catch(() => {});
     }, 60000);
     return () => clearInterval(pollInterval);
-  }, []);
+  }, [loadMetricsReports]);
+
+  useEffect(() => {
+    fetchPagedReports();
+  }, [fetchPagedReports]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -172,26 +234,16 @@ export const CitizenReportView: React.FC = () => {
     }
   };
 
-  const filteredIncidents = incidents.filter(inc => {
-    const query = searchTerm.toLowerCase();
-    const formattedRef = formatIncidentId(inc).toLowerCase();
-    const matchesSearch = searchTerm === '' ||
-      inc.title.toLowerCase().includes(query) ||
-      String(inc.id).toLowerCase().includes(query) ||
-      formattedRef.includes(query) ||
-      (inc.displayId && inc.displayId.toLowerCase().includes(query)) ||
-      (inc.locationName && inc.locationName.toLowerCase().includes(query));
-    
-    const matchesCategory = categoryFilter === 'ALL' || inc.categoryName === categoryFilter;
-    const matchesLocation = locationFilter === 'ALL' || inc.locationName === locationFilter;
+  const hasActiveFilters =
+    debouncedSearch !== ''
+    || categoryFilter !== 'ALL'
+    || locationFilter !== 'ALL'
+    || statusFilter !== 'ALL';
 
-    return matchesSearch && matchesCategory && matchesLocation;
-  });
-
-  const totalPages = Math.max(1, Math.ceil(filteredIncidents.length / pageSize));
-  const paginatedIncidents = filteredIncidents.slice(page * pageSize, (page + 1) * pageSize);
+  const paginatedIncidents = incidents;
+  const totalPages = Math.max(1, pageMeta.totalPages);
   const startCount = paginatedIncidents.length > 0 ? page * pageSize + 1 : 0;
-  const endCount = Math.min((page + 1) * pageSize, filteredIncidents.length);
+  const endCount = Math.min(page * pageSize + paginatedIncidents.length, pageMeta.totalElements);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', width: '100%' }}>
@@ -344,7 +396,7 @@ export const CitizenReportView: React.FC = () => {
       </div>
 
       {/* Citizen Personal Metrics Strip */}
-      <CitizenMetricsStrip incidents={incidents} />
+      <CitizenMetricsStrip incidents={metricsReports.length > 0 ? metricsReports : incidents} />
 
       {/* Impact Ripple Intelligence Panel */}
       {latestRipple && (
@@ -405,7 +457,7 @@ export const CitizenReportView: React.FC = () => {
               <div style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-main)', letterSpacing: '-0.01em', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <span className="th-badge th-badge-cyan" style={{ fontSize: '0.8125rem', padding: '0.25rem 0.65rem' }}>MY SUBMITTED INCIDENTS QUEUE</span>
                 <span className="th-badge th-badge-cyan" style={{ fontSize: '0.6875rem', padding: '0.15rem 0.5rem' }}>
-                  {incidents.length} {incidents.length === 1 ? 'REPORT' : 'REPORTS'}
+                  {pageMeta.totalElements} {pageMeta.totalElements === 1 ? 'REPORT' : 'REPORTS'}
                 </span>
               </div>
               <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
@@ -432,7 +484,7 @@ export const CitizenReportView: React.FC = () => {
           <div style={{ padding: '2rem 1.5rem' }}>
             <LoadingSkeleton count={5} />
           </div>
-        ) : incidents.length === 0 ? (
+        ) : !hasActiveFilters && pageMeta.totalElements === 0 && incidents.length === 0 ? (
           <div style={{
             padding: '3.75rem 1.5rem',
             textAlign: 'center',
@@ -511,7 +563,7 @@ export const CitizenReportView: React.FC = () => {
                   aria-label="Filter queue by category"
                 >
                   <option value="ALL">All Categories</option>
-                  {categories.map(c => <option key={String(c.id)} value={c.name}>{c.name}</option>)}
+                  {categories.map(c => <option key={String(c.id)} value={String(c.id)}>{c.name}</option>)}
                 </select>
 
                 <select
@@ -523,12 +575,53 @@ export const CitizenReportView: React.FC = () => {
                   aria-label="Filter queue by location"
                 >
                   <option value="ALL">All Locations</option>
-                  {locations.map(l => <option key={String(l.id)} value={l.name}>{l.name}</option>)}
+                  {locations.map(l => <option key={String(l.id)} value={String(l.id)}>{l.name}</option>)}
                 </select>
+
+                <select
+                  value={statusFilter}
+                  onChange={(e) => { setStatusFilter(e.target.value); setPage(0); }}
+                  className="form-control"
+                  style={{ width: 'auto' }}
+                  id="citizen-filter-status"
+                  aria-label="Filter queue by report status"
+                >
+                  <option value="ALL">All Report States</option>
+                  <option value="SUBMITTED">SUBMITTED</option>
+                  <option value="LINKED">LINKED</option>
+                  <option value="DISMISSED">DISMISSED</option>
+                </select>
+
+                <select
+                  value={sortBy}
+                  onChange={(e) => { setSortBy(e.target.value); setPage(0); }}
+                  className="form-control"
+                  style={{ width: 'auto' }}
+                  id="citizen-sort-by"
+                  aria-label="Sort reports by"
+                >
+                  <option value="createdAt">Sort: Date Filed</option>
+                  <option value="userReportedSeverity">Sort: Severity</option>
+                  <option value="estimatedAffectedPeople">Sort: Affected People</option>
+                  <option value="title">Sort: Title</option>
+                  <option value="status">Sort: Report State</option>
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => { setDirection(d => (d === 'DESC' ? 'ASC' : 'DESC')); setPage(0); }}
+                  className="btn btn-secondary btn-sm"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', padding: '0.45rem 0.65rem', fontSize: '0.78rem' }}
+                  aria-label="Toggle report sort direction"
+                  title={`Sort direction: ${direction}`}
+                >
+                  <ArrowUpDown size={13} />
+                  {direction}
+                </button>
               </div>
             </div>
 
-            {filteredIncidents.length === 0 ? (
+            {paginatedIncidents.length === 0 ? (
               <div style={{ padding: '3rem 1.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
                 <div style={{ fontSize: '0.95rem', fontWeight: 600, color: 'var(--text-main)', marginBottom: '0.35rem' }}>
                   No Matching Reports Found
@@ -537,7 +630,7 @@ export const CitizenReportView: React.FC = () => {
                   No reports match the active search or category/location filters.
                 </p>
                 <button
-                  onClick={() => { setSearchTerm(''); setCategoryFilter('ALL'); setLocationFilter('ALL'); setPage(0); }}
+                  onClick={() => { setSearchTerm(''); setCategoryFilter('ALL'); setLocationFilter('ALL'); setStatusFilter('ALL'); setPage(0); }}
                   className="btn btn-secondary btn-sm"
                 >
                   Reset Filters
@@ -670,7 +763,7 @@ export const CitizenReportView: React.FC = () => {
               gap: '0.75rem'
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <span>Showing <strong style={{ color: 'var(--text-main)', fontFamily: 'var(--font-mono)' }}>{startCount}</strong> to <strong style={{ color: 'var(--text-main)', fontFamily: 'var(--font-mono)' }}>{endCount}</strong> of <strong style={{ color: 'var(--text-main)', fontFamily: 'var(--font-mono)' }}>{incidents.length}</strong> reports</span>
+                <span>Showing <strong style={{ color: 'var(--text-main)', fontFamily: 'var(--font-mono)' }}>{startCount}</strong> to <strong style={{ color: 'var(--text-main)', fontFamily: 'var(--font-mono)' }}>{endCount}</strong> of <strong style={{ color: 'var(--text-main)', fontFamily: 'var(--font-mono)' }}>{pageMeta.totalElements}</strong> reports</span>
               </div>
               {totalPages > 1 && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
