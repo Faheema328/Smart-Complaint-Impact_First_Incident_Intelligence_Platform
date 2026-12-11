@@ -13,7 +13,7 @@ Smart Complaint transforms campus and institutional complaint management from a 
 | **Live Web Application** | [https://smart-complaint-eight.vercel.app](https://smart-complaint-eight.vercel.app) | Vercel (Static Vite SPA) |
 | **Live Backend API** | [https://smart-complaint-backend-u7xv.onrender.com](https://smart-complaint-backend-u7xv.onrender.com) | Render (Docker Web Service, `prod` profile) |
 | **Public Health Check** | [https://smart-complaint-backend-u7xv.onrender.com/api/v1/health](https://smart-complaint-backend-u7xv.onrender.com/api/v1/health) | JSON availability status |
-| **GitHub Repository** | [https://github.com/Faheema328/Smart-Complaint-Impact_First_Incident_Intelligence_Platform](https://github.com/Faheema328/Smart-Complaint-Impact_First_Incident_Intelligence_Platform) | Source repository (`main`) |
+| **GitHub Repository** | [https://github.com/Faheema328/smart-complaint-impact-first-incident-intelligence-platform](https://github.com/Faheema328/smart-complaint-impact-first-incident-intelligence-platform) | Source repository (`main`) |
 
 > [!NOTE]
 > Smart Complaint runs as a live deployed application. Production (`prod` profile) enforces PostgreSQL + Flyway schema validation, disables the H2 console, requires explicit `CORS_ALLOWED_ORIGINS` and `JWT_SECRET`, restricts authentication attempts via rate limiting, stores attachments in S3-compatible object storage when configured, and only provisions an initial administrator if `INITIAL_ADMIN_EMAIL` and `INITIAL_ADMIN_PASSWORD` environment variables are provided—unlike local `dev` mode, which boots an in-memory H2 database with seeded sample data.
